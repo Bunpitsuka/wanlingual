@@ -274,6 +274,7 @@ export function apportion(counts, slots) {
  * 2026-11-29: 混ざり は「セッション順に 1 本ずつ」ではなく **中身の組み合わせごと**に取る。11-28 の run で 20 本のうち 15 本が人の声入り（各セッションの最初の混ざりが「その他+人の声」になりやすい）で、
  * 犬の声同士（うなり+吠え／キャン 4・うなり+ぶつぶつ 15 …）の lvlDrop がほとんど取れなかったため。犬の声同士の塊に perType 本、人の声入りの塊に別枠 mixedHuman 本。
  * それぞれ組み合わせごとに塊の数に比例して本数を配り（apportion）、組み合わせの中ではセッション順に 1 本ずつ。mixPlan に { dog: { slots, all, quota }, human: {...} }。
+ * 2026-11-30: 組み合わせの中の回し始めは名前順の先頭ではなく、前の組み合わせ（犬の声同士 → 人の声入り の順）で最後に取った幹の次の幹から（11-29 の run で 25 本中 12 本が P-01 に偏ったため。頭数を増やす）。
  * 戻り値: { layer, clips: [{ type, dir, stem, begin, end, calls, mix? }], counts: { [type]: { all, mixed, multi, picked, stems } }, mixes: { [組み合わせ]: 数 }, mixPlan }（begin/end は余白込みの秒、0 未満は 0）
  */
 export function pickClips(tables, { layer = /second/i, perType = 20, mixedHuman = 5, gapSec = 0.7, maxSec = 6, preRoll = 0.25, postRoll = 0.12, types = CLIP_TYPES } = {}) {
@@ -336,18 +337,23 @@ export function pickClips(tables, { layer = /second/i, perType = 20, mixedHuman 
   }
   const clips = [];
   const stems = [...perStem.keys()].sort();
-  // セッション順に 1 本ずつ（round-robin）。queues は幹ごとの候補（2 回以上の塊が先）
-  const roundRobin = (queues, limit) => {
-    const out = [];
+  // セッション順に 1 本ずつ（round-robin）。queues は幹ごとの候補（2 回以上の塊が先）。
+  // start: 回し始める幹の添字（2026-11-30: 混ざり の組み合わせごとの取り方で、前の組み合わせで最後に取った幹の次から回すため）。戻り値 { out, next: 最後に取った幹の次の添字 }
+  const roundRobin = (queues, limit, start = 0) => {
+    const out = [], n = queues.length;
+    let last = start - 1;
     for (let round = 0; out.length < limit && queues.some(q => q.length > round); round++) {
-      for (const q of queues) { if (out.length >= limit) break; if (q[round]) out.push(q[round]); }
+      for (let i = 0; i < n && out.length < limit; i++) {
+        const qi = (start + i) % n;
+        if (queues[qi][round]) { out.push(queues[qi][round]); last = qi; }
+      }
     }
-    return out;
+    return { out, next: n ? (last + 1) % n : 0 };
   };
   for (const ja of Object.keys(types)) {
     const queues = stems.map(s => perStem.get(s).filter(c => c.type === ja));
     counts[ja].stems = queues.filter(q => q.length).length;
-    const got = roundRobin(queues, perType);
+    const got = roundRobin(queues, perType).out;
     clips.push(...got);
     counts[ja].picked = got.length;
   }
@@ -358,13 +364,15 @@ export function pickClips(tables, { layer = /second/i, perType = 20, mixedHuman 
   counts[MIXED_TYPE].stems = stems.filter(s => perStem.get(s).some(c => c.type === MIXED_TYPE)).length;
   counts[MIXED_TYPE].dog = mixPlan.dog.all;
   counts[MIXED_TYPE].human = mixPlan.human.all;
-  let picked = 0;
+  // 2026-11-30: 組み合わせの中の回し始めは、前の組み合わせで最後に取った幹の次（名前順の先頭 P-01 に寄らないように。11-29 の run で 25 本中 12 本が P-01 だった）
+  let picked = 0, cursor = 0;
   for (const pool of ['dog', 'human']) {
     mixPlan[pool].quota = apportion(poolMixes[pool], mixPlan[pool].slots);
     for (const [mix, k] of Object.entries(mixPlan[pool].quota)) {
-      const got = roundRobin(stems.map(s => perStem.get(s).filter(c => c.type === MIXED_TYPE && c.mix === mix)), k);
+      const { out: got, next } = roundRobin(stems.map(s => perStem.get(s).filter(c => c.type === MIXED_TYPE && c.mix === mix)), k, cursor);
       clips.push(...got);
       picked += got.length;
+      cursor = next;
     }
   }
   counts[MIXED_TYPE].picked = picked;
@@ -374,7 +382,7 @@ export function pickClips(tables, { layer = /second/i, perType = 20, mixedHuman 
 /** pickClips の結果 → Markdown（どの層から、種類ごとに 塊がいくつ・混ざって捨てた数・2 回以上の塊・選んだ本数・セッション数） */
 export function clipPlanReport(picked, { perType = 20 } = {}) {
   const { layer, clips, counts, mixes = {}, mixPlan } = picked;
-  let md = `### 切り出す塊（${layer} の注釈。本体 mic.js と同じく 0.7 秒あいたら区切り、前 0.25 秒・後 0.12 秒。違う種類が混ざった塊は種類の表からは外して「混ざり」に、1 種類 ${perType} 本まで、セッションの名前順に 1 本ずつ。混ざり は犬の声同士 ${perType} 本と人の声入り ${mixPlan?.human?.slots ?? '—'} 本の別枠で、組み合わせごとに塊の数に比例）\n\n`;
+  let md = `### 切り出す塊（${layer} の注釈。本体 mic.js と同じく 0.7 秒あいたら区切り、前 0.25 秒・後 0.12 秒。違う種類が混ざった塊は種類の表からは外して「混ざり」に、1 種類 ${perType} 本まで、セッションの名前順に 1 本ずつ。混ざり は犬の声同士 ${perType} 本と人の声入り ${mixPlan?.human?.slots ?? '—'} 本の別枠で、組み合わせごとに塊の数に比例。組み合わせの中の回し始めは前の組み合わせで最後に取った幹の次）\n\n`;
   md += `| 種類 | フォルダ | 塊（純） | 混ざって外した | 2 回以上の塊 | 選んだ | セッション |\n|---|---|---|---|---|---|---|\n`;
   for (const [ja, c] of Object.entries(counts)) md += `| ${ja} | ${CLIP_TYPES[ja] ?? MIXED_DIR} | ${c.all} | ${ja === MIXED_TYPE ? '—' : c.mixed} | ${c.multi} | ${c.picked} | ${c.stems} |\n`;
   const sec = clips.reduce((p, c) => p + (c.end - c.begin), 0);
@@ -387,6 +395,20 @@ export function clipPlanReport(picked, { perType = 20 } = {}) {
     md += `- 混ざりの選び方: 犬の声同士 ${show(mixPlan.dog)}／人の声入り ${show(mixPlan.human)}\n`;
   }
   return md;
+}
+
+/**
+ * 塊を「最低 minSec 秒の実音」に広げた範囲（2026-11-30、(b) の 3 歩目＝YAMNet に通すため）。本体 dogcheck.js・`clustersFromEvents(minSec)` と同じ流儀:
+ * 塊が minSec より短ければ、まず前へ（リングバッファにある過去の実音）、ファイルの先頭で足りなければ後ろへ。minSec 以上ならそのまま。totalSec を超えない。
+ * 戻り値 { begin, end }（秒、小数 3 桁）
+ */
+export function widenClip({ begin, end }, totalSec, { minSec = 2 } = {}) {
+  let b = Math.max(0, begin), e = Math.min(totalSec, end);
+  if (minSec > 0 && e - b < minSec) {
+    b = Math.max(0, e - minSec);
+    if (e - b < minSec) e = Math.min(totalSec, b + minSec);
+  }
+  return { begin: +b.toFixed(3), end: +e.toFixed(3) };
 }
 
 /** 切り出し 1 本のファイル名（playpant-check.mjs が置く名前。幹_開始ms 7 桁）: { stem: 'P-01-S-P_1', begin: 7.75 } → `P-01-S-P_1_0007750.wav` */

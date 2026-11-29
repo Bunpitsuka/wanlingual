@@ -1,6 +1,7 @@
 // Dog play pant（Readme は CC BY-NC 4.0 → 検証専用）の注釈を読んで、声の種類ごとの件数・長さを Summary に出す（2026-11-24）。
 // 2026-11-25: 音声 zip があれば WAV 30 本の一覧（長さ・形式・注釈との対応）も出す（(b) の 1 歩目）。
 // 2026-11-26: さらに 2 層目の注釈の時刻で塊を切り出して data/playpant/clips/<種類>/ に置く（(b) の 2 歩目。features-check.mjs が種類ごとの表を出す）。
+// 2026-11-30: 同じ塊を本体 dogcheck.js と同じ「前を足して最低 2 秒の実音」にしたものも data/playpant/wide/<種類>/（同じファイル名）に置く（(b) の 3 歩目。yamnet-check.mjs が YAMNet に通す）。
 // データは先に tests/lab/fetch-data.mjs が tests/lab/data/playpant/ に落とす（Zenodo に届かなければ無いので、何も出さずに終わる）。
 //
 //   node tests/lab/fetch-data.mjs && node tests/lab/playpant-check.mjs
@@ -12,11 +13,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA } from './fetch-data.mjs';
-import { PLAYPANT, unzip, zipIndex, zipExtract, isJunk, pickRavenFiles, pickNoteFiles, parseRavenTable, callTypeReport, metadataNote, recordNote, audioListReport, pickClips, clipPlanReport, stemOf, clipFileName, clipIndex } from './playpant.mjs';
+import { PLAYPANT, unzip, zipIndex, zipExtract, isJunk, pickRavenFiles, pickNoteFiles, parseRavenTable, callTypeReport, metadataNote, recordNote, audioListReport, pickClips, clipPlanReport, stemOf, clipFileName, clipIndex, widenClip } from './playpant.mjs';
 import { wavHeader, readWav } from './wav.mjs';
 import { writeWav } from './decode.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const WIDE_SEC = 2; // 2026-11-30: wide/ の最低秒数。plan #14 設計メモ 1（MIN_SEC = 2）と同じ
 const dir = path.join(DATA, 'playpant');
 const zipFile = path.join(dir, PLAYPANT.files.annotations);
 if (!fs.existsSync(zipFile)) { console.log('Dog play pant の注釈が無い（Zenodo に届かなかったか、まだ落としていない）。先に node tests/lab/fetch-data.mjs'); process.exit(0); }
@@ -75,8 +77,9 @@ if (fs.existsSync(audioZip)) {
 function clipsWritten(zbuf, wavEntries, tables) {
   const picked = pickClips(tables);
   let s = clipPlanReport(picked);
-  const out = path.join(dir, 'clips');
+  const out = path.join(dir, 'clips'), wideOut = path.join(dir, 'wide');
   fs.rmSync(out, { recursive: true, force: true }); // 毎回作り直す（注釈の読み方を直したら中身が変わる）
+  fs.rmSync(wideOut, { recursive: true, force: true });
   const byStem = new Map();
   for (const c of picked.clips) { if (!byStem.has(c.stem)) byStem.set(c.stem, []); byStem.get(c.stem).push(c); }
   let n = 0, missing = 0, clipped = 0;
@@ -95,6 +98,11 @@ function clipsWritten(zbuf, wavEntries, tables) {
       fs.mkdirSync(d, { recursive: true });
       writeWav(path.join(d, clipFileName(c)), x.subarray(a, b), sr);
       n++;
+      // 2026-11-30: 本体 dogcheck.js が YAMNet に渡すのと同じ「前を足して最低 2 秒の実音」（WIDE_SEC）。yamnet-check.mjs が clips/ と並べて通す（features-check は clips/ だけ）
+      const w = widenClip({ begin: c.begin, end: c.end }, x.length / sr, { minSec: WIDE_SEC });
+      const wd = path.join(wideOut, c.dir);
+      fs.mkdirSync(wd, { recursive: true });
+      writeWav(path.join(wd, clipFileName(c)), x.subarray(Math.round(w.begin * sr), Math.min(x.length, Math.round(w.end * sr))), sr);
     }
   }
   // 2026-11-28: 索引（種類・混ざりの中身・注釈の回数・時刻）。features-check.mjs → listData が読んで 1 本ごとの表に中身を出す。音声ではないので out/ にも写す
@@ -104,7 +112,7 @@ function clipsWritten(zbuf, wavEntries, tables) {
   fs.mkdirSync(path.join(here, 'out'), { recursive: true });
   fs.writeFileSync(path.join(here, 'out/playpant-clips.json'), JSON.stringify(index, null, 1));
   const noWav = [...byStem.values()].reduce((p, v) => p + v.length, 0);
-  s += `- 切り出した WAV: **${n}/${picked.clips.length} 本**（${Math.round((Date.now() - t0) / 1000)} 秒）${missing ? `、読めない・短すぎて飛ばした ${missing}` : ''}${noWav ? `、音声が無い幹の分 ${noWav}` : ''}${clipped ? `、ファイル末尾で切れた ${clipped}` : ''}。置き場 \`tests/lab/data/playpant/clips/<種類>/\`（gitignore。NC 扱いなのでリポジトリには入れない）\n`;
+  s += `- 切り出した WAV: **${n}/${picked.clips.length} 本**（${Math.round((Date.now() - t0) / 1000)} 秒）${missing ? `、読めない・短すぎて飛ばした ${missing}` : ''}${noWav ? `、音声が無い幹の分 ${noWav}` : ''}${clipped ? `、ファイル末尾で切れた ${clipped}` : ''}。置き場 \`tests/lab/data/playpant/clips/<種類>/\`（gitignore。NC 扱いなのでリポジトリには入れない）。同じ塊を前へ足して最低 ${WIDE_SEC} 秒にしたもの（本体 dogcheck.js が YAMNet に渡す形）は \`wide/<種類>/\` に同じ名前で\n`;
   return s;
 }
 md += `- 出典: ${PLAYPANT.url}（${PLAYPANT.license}: ${PLAYPANT.licenseNote}）\n`;

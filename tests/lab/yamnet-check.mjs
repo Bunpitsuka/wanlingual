@@ -8,7 +8,10 @@
 // fixtures（合成音）に加えて、tests/lab/data/ に本物の音（node tests/lab/fetch-data.mjs で取得: ESC-50 dog 40 本・犬以外 40 本・CC0 5 本）
 // があればそれも通し、犬らしさの分布と「しきい値をいくつにすると犬を何%拾い、犬以外を何%通すか」の表を出す。
 //
-// 出力: 標準出力に Markdown の表、$GITHUB_STEP_SUMMARY があればそこにも追記、tests/lab/out/yamnet-result.json に生データ。
+// 2026-11-30: Dog play pant の切り出し（tests/lab/data/playpant/clips/、playpant-check.mjs が置く）があればそれも通す（(b) の 3 歩目）。
+// 塊そのまま と、本体 dogcheck.js と同じ「前を足して最低 2 秒の実音」（wide/ の同名ファイル）の 2 通り。ESC-50・CC0 の表・要点 3 行とは別の行（rows には混ぜない）。
+//
+// 出力: 標準出力に Markdown の表、$GITHUB_STEP_SUMMARY があればそこにも追記、tests/lab/out/yamnet-result.json に生データ（切り出しは out/playpant-yamnet.json）。
 import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -16,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readWav } from './wav.mjs';
 import { listData } from './fetch-data.mjs';
-import { thresholdReport, clusterReport, minSecReport, clusterCell, dogcheckReport } from './report.mjs';
+import { thresholdReport, clusterReport, minSecReport, clusterCell, dogcheckReport, playpantYamnetReport } from './report.mjs';
 import { probeDogcheck } from './dogcheck-probe.mjs';
 import { analyzeSamples } from '../../app/js/features.js';
 import { clustersFromEvents } from '../../app/lab/yamnet.js';
@@ -83,11 +86,32 @@ try {
       }
       rows.push({ file: d.file, category: d.category, source: d.source, seconds: +(x.length / sr).toFixed(2), ...r, clusters: d.source !== 'fixtures' ? clusters : undefined, clustersMin: d.source !== 'fixtures' ? clustersMin : undefined });
     }
+    // 2026-11-30: Dog play pant の切り出し（種類ごと。混ざり も）。1 本 = 1 塊なのでファイル全体を 1 回、wide/ に同名の「最低 2 秒」があればそれも 1 回（110 本 × 2 回 ≒ 3 分の見込み）
+    const ppRows = [];
+    const ppInputs = listData({ playpant: true }).filter(d => d.source === 'PlayPant');
+    const ppT0 = Date.now();
+    for (const d of ppInputs) {
+      try {
+        const { x, sr } = readWav(d.path);
+        const r = await classify(x, sr);
+        const row = { file: d.file, category: d.category, ppType: d.ppType, ppMix: d.ppMix, ppCalls: d.ppCalls, seconds: +(x.length / sr).toFixed(2), dog: r.dog, dogSum: r.dogSum, dogTop: r.dogTop, ms: r.ms, top: r.top.slice(0, 3).map(t => t.name) };
+        const widePath = d.path.replace(`${path.sep}clips${path.sep}`, `${path.sep}wide${path.sep}`);
+        if (widePath !== d.path && fs.existsSync(widePath)) {
+          const w = readWav(widePath);
+          const wr = await classify(w.x, w.sr);
+          row.wide = { seconds: +(w.x.length / w.sr).toFixed(2), dog: wr.dog, dogSum: wr.dogSum, dogTop: wr.dogTop, ms: wr.ms, top: wr.top.slice(0, 3).map(t => t.name) };
+        }
+        ppRows.push(row);
+      } catch (e) { console.error('[playpant]', d.file, e?.message || e); }
+    }
+    const ppMd = playpantYamnetReport(ppRows);
+    if (ppRows.length) console.log(`Dog play pant の切り出し ${ppRows.length} 本（うち 最低 2 秒あり ${ppRows.filter(r => r.wide).length}）を YAMNet に通した: ${Math.round((Date.now() - ppT0) / 1000)} 秒`);
     const line = r => `| ${r.file} | ${r.category} | ${r.seconds}s | **${r.label}** | ${(r.dog * 100).toFixed(0)}% | ${(r.dogMean * 100).toFixed(0)}% | ${(r.dogSum * 100).toFixed(0)}% | ${clusterCell(r.clusters)} | ${clusterCell(r.clustersMin?.[3])} | ${r.top.slice(0, 3).map(t => `${t.name} ${(t.score * 100).toFixed(0)}%`).join(', ')} | ${r.ms} |`;
-    summary = `### YAMNet 試作の結果（tfjs ${lab.tf}）\n\n${dogcheckMd}${thresholdReport(rows)}${clusterReport(rows)}${minSecReport(rows)}| ファイル | 種類 | 長さ | 判定 | 犬らしさ(最大) | 犬らしさ(平均) | 犬系の合計 | 塊ごと(最大) | 塊を最低 3 秒に | 上位3クラス | ms |\n|---|---|---|---|---|---|---|---|---|---|---|\n${rows.map(line).join('\n')}\n`;
+    summary = `### YAMNet 試作の結果（tfjs ${lab.tf}）\n\n${dogcheckMd}${thresholdReport(rows)}${clusterReport(rows)}${minSecReport(rows)}| ファイル | 種類 | 長さ | 判定 | 犬らしさ(最大) | 犬らしさ(平均) | 犬系の合計 | 塊ごと(最大) | 塊を最低 3 秒に | 上位3クラス | ms |\n|---|---|---|---|---|---|---|---|---|---|---|\n${rows.map(line).join('\n')}\n${ppMd}`;
     console.log(summary);
     fs.mkdirSync(path.join(here, 'out'), { recursive: true });
     fs.writeFileSync(path.join(here, 'out/yamnet-result.json'), JSON.stringify({ tfjs: lab.tf, at: new Date().toISOString(), rows }, null, 1));
+    if (ppRows.length) fs.writeFileSync(path.join(here, 'out/playpant-yamnet.json'), JSON.stringify({ tfjs: lab.tf, at: new Date().toISOString(), threshold: 0.3, rows: ppRows }, null, 1));
   }
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
 } finally {

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PLAYPANT, playpantUrl, ZENODO_HEADERS, callJa, decodeLabel, CODE_LABEL, unzip, zipIndex, zipExtract, isJunk, pickRavenFiles, pickNoteFiles, parseRavenTable, callTypeReport, metadataNote, htmlToText, recordNote, stemOf, audioListReport, pickClips, clipPlanReport, CLIP_TYPES, clipFileName, clipIndex, clipIndexMap, apportion } from '../lab/playpant.mjs';
+import { PLAYPANT, playpantUrl, ZENODO_HEADERS, callJa, decodeLabel, CODE_LABEL, unzip, zipIndex, zipExtract, isJunk, pickRavenFiles, pickNoteFiles, parseRavenTable, callTypeReport, metadataNote, htmlToText, recordNote, stemOf, audioListReport, pickClips, clipPlanReport, CLIP_TYPES, clipFileName, clipIndex, clipIndexMap, apportion, widenClip } from '../lab/playpant.mjs';
 import { wavHeader, readWav } from '../lab/wav.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -278,9 +278,9 @@ test('pickClips（2026-11-29）: 混ざり は中身の組み合わせごとに�
   const mixed = p.clips.filter(c => c.type === '混ざり').map(c => [c.mix, c.stem, c.begin]);
   assert.deepEqual(mixed, [
     ['うなり+ぶつぶつ', 'P-01-S-P_1', 19.75], ['うなり+ぶつぶつ', 'P-02-S-P_1', 19.75], ['うなり+ぶつぶつ', 'P-03-S-P_1', 19.75], // 組み合わせの中ではセッション順に 1 本ずつ
-    ['うなり+吠え／キャン', 'P-01-S-P_1', 49.75],
-    ['その他+人の声', 'P-01-S-P_1', 9.75], ['その他+人の声', 'P-02-S-P_1', 9.75],
-  ], '犬の声同士が先、人の声入りは別枠');
+    ['うなり+吠え／キャン', 'P-04-S-P_1', 19.75], // 2026-11-30: 前の組み合わせが P-03 で終わったので P-04 から回す（11-29 までは P-01 の 49.75）
+    ['その他+人の声', 'P-01-S-P_1', 9.75], ['その他+人の声', 'P-02-S-P_1', 9.75], // P-04 の次＝P-01 に戻る
+  ], '犬の声同士が先、人の声入りは別枠、回し始めは前の組み合わせの続き');
   assert.ok(p.clips.filter(c => c.type === '混ざり').every(c => c.dir === 'mixed' && c.calls === 2));
   // 純な塊は無い（全部 2 種類の塊）ので種類の行は 0。うなり・吠え の mixed（混ざって外した数）は従来どおり数える
   assert.equal(p.counts['うなり'].picked, 0);
@@ -292,6 +292,27 @@ test('pickClips（2026-11-29）: 混ざり は中身の組み合わせごとに�
   const p0 = pickClips(tables);
   assert.equal(p0.counts['混ざり'].picked, 14);
   assert.deepEqual(p0.mixPlan.human.quota, { 'その他+人の声': 4, 'うなり+人の声': 1 });
+});
+
+test('pickClips（2026-11-30）: 混ざり の組み合わせの中の回し始めは前の組み合わせで最後に取った幹の次（P-01 に偏らない）。種類の取り方（うなり など）は従来どおり先頭から', () => {
+  // 4 セッションとも「うなり+ぶつぶつ」(A+H) と「うなり+吠え」(A+C) と「ぶつぶつ+吠え」(H+C) を 1 塊ずつ持つ（計 12 塊、全部 犬の声同士）。
+  // 11-29 までの取り方だと perType 3 → A+H 1・A+C 1・H+C 1 が全部 P-01。純な うなり（A 2 回の塊）も各セッションに 1 つ
+  const pair = (t, x, y) => [{ begin: t, end: t + 0.2, label: x, tier: 'calls' }, { begin: t + 0.4, end: t + 0.6, label: y, tier: 'calls' }];
+  const T = (stem, rows) => ({ name: `04 Annotations/SecondLayer/${stem}.Table`, rows });
+  const tables = ['P-01-S-P_1', 'P-02-S-P_1', 'P-03-S-P_1', 'P-04-S-P_1'].map(s => T(s, [...pair(10, 'A', 'H'), ...pair(20, 'A', 'C'), ...pair(30, 'H', 'C'), ...pair(40, 'A', 'A')]));
+  const p = pickClips(tables, { perType: 3 });
+  assert.deepEqual(p.mixPlan.dog.quota, { 'うなり+ぶつぶつ': 1, 'うなり+吠え／キャン': 1, 'ぶつぶつ+吠え／キャン': 1 }, '4 塊ずつ 3 組に 3 本 → 1 本ずつ（同数なら名前順）');
+  assert.deepEqual(p.clips.filter(c => c.type === '混ざり').map(c => [c.mix, c.stem]), [
+    ['うなり+ぶつぶつ', 'P-01-S-P_1'], ['うなり+吠え／キャン', 'P-02-S-P_1'], ['ぶつぶつ+吠え／キャン', 'P-03-S-P_1'],
+  ], '3 本が 3 頭（11-29 までは 3 本とも P-01）');
+  assert.deepEqual(p.clips.filter(c => c.type === 'うなり').map(c => c.stem), ['P-01-S-P_1', 'P-02-S-P_1', 'P-03-S-P_1'], '種類の取り方は従来どおり P-01 から');
+  // 組み合わせに無い幹は飛ばして次へ（配分が同数なら組み合わせは名前順＝うなり+ぶつぶつ が先）
+  const p2 = pickClips([T('P-01-S-P_1', [...pair(10, 'A', 'C')]), T('P-02-S-P_1', [...pair(10, 'A', 'H')]), T('P-03-S-P_1', [...pair(10, 'A', 'H')]), T('P-04-S-P_1', [...pair(10, 'A', 'C')])], { perType: 2 });
+  assert.deepEqual(p2.mixPlan.dog.quota, { 'うなり+ぶつぶつ': 1, 'うなり+吠え／キャン': 1 });
+  assert.deepEqual(p2.clips.filter(c => c.type === '混ざり').map(c => [c.mix, c.stem]), [['うなり+ぶつぶつ', 'P-02-S-P_1'], ['うなり+吠え／キャン', 'P-04-S-P_1']], 'P-01 に A+H は無いので P-02、その次の組み合わせは P-03 から回して（A+C が無いので）P-04');
+  // 幹が 1 つしか無ければ従来どおり（添字は 0 に戻る）
+  const p1 = pickClips([T('P-01-S-P_1', [...pair(10, 'A', 'H'), ...pair(20, 'A', 'C')])], { perType: 2 });
+  assert.deepEqual(p1.clips.filter(c => c.type === '混ざり').map(c => c.stem), ['P-01-S-P_1', 'P-01-S-P_1']);
 });
 
 test('clipFileName / clipIndex / clipIndexMap（2026-11-28）: 切り出しの索引（dir/ファイル名 → 種類・中身・注釈の回数）。ファイル名は 11-26 からの形のまま。壊れた JSON は空', () => {
@@ -322,4 +343,14 @@ test('clipFileName / clipIndex / clipIndexMap（2026-11-28）: 切り出しの�
   assert.equal(all.length, p.clips.length);
   assert.ok(all.every(c => c.file === `${c.dir}/${c.stem}_${String(Math.round(c.begin * 1000)).padStart(7, '0')}.wav`));
   assert.ok(all.filter(c => c.type === '混ざり').every(c => c.mix.includes('+')) && all.filter(c => c.type !== '混ざり').every(c => !('mix' in c)));
+});
+
+test('widenClip（2026-11-30）: 塊が 2 秒より短ければ前へ足して 2 秒に、先頭で足りなければ後ろへ、2 秒以上ならそのまま、ファイルの長さを超えない', () => {
+  assert.deepEqual(widenClip({ begin: 7.75, end: 8.62 }, 100), { begin: 6.62, end: 8.62 }, '前へ 1.13 秒');
+  assert.deepEqual(widenClip({ begin: 0.25, end: 1.1 }, 100), { begin: 0, end: 2 }, '先頭で足りない分は後ろへ');
+  assert.deepEqual(widenClip({ begin: 10, end: 13.5 }, 100), { begin: 10, end: 13.5 }, '2 秒以上はそのまま');
+  assert.deepEqual(widenClip({ begin: 0.1, end: 0.9 }, 1.5), { begin: 0, end: 1.5 }, 'ファイルが 2 秒より短ければ全部');
+  assert.deepEqual(widenClip({ begin: 98.9, end: 99.6 }, 100), { begin: 97.6, end: 99.6 });
+  assert.deepEqual(widenClip({ begin: 5, end: 5.5 }, 100, { minSec: 3 }), { begin: 2.5, end: 5.5 });
+  assert.deepEqual(widenClip({ begin: 5, end: 5.5 }, 100, { minSec: 0 }), { begin: 5, end: 5.5 }, '0 なら広げない');
 });

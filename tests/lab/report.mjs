@@ -343,7 +343,7 @@ export function playpantFeatureReport(pp, base, { zMin = 2, nCoef = 12, midDb = 
   }
   md += `\n- 読み方: くんくん・うなり の lvlDrop 中央値が吠えの 75% 点（${f1(q(refDrops, 0.75))} dB）より上なら、CC0 1 本ずつの結果（くんくん 5.0〜5.5 dB、うなり 2.4 dB）が複数頭でも成り立つ。人の声（human）は犬以外の誤検出の材料（本体は音量だけなので拾うのが普通。YAMNet で落とす分）。\n`;
   md += `- 「拾えなかった理由」: 本体の検出器は フレーム RMS > しきい値（絶対しきい値 0.004 ≒ ${dbs} が下限）を声にし、45 ms 未満は捨てる。ピークが ${dbs} 以下の本は 1 フレームも越えられない（遠い・小さい声＝本体でも検出に掛からない）。越えているのに 0 回なら、越えた区間が 45 ms 未満。\n`;
-  md += `- 注意: 遊びの場面の録音（犬と人が一緒にいる）なので、塊の余白に人の声や物音が入ることがある。違う種類が混ざった塊は種類の行からは外し、**dog(pp:mixed)** の行（本体 mic.js がそのまま 1 塊にする形）で別に見る。YAMNet にはまだ通していない（本数で時間が伸びるので次）。\n`;
+  md += `- 注意: 遊びの場面の録音（犬と人が一緒にいる）なので、塊の余白に人の声や物音が入ることがある。違う種類が混ざった塊は種類の行からは外し、**dog(pp:mixed)** の行（本体 mic.js がそのまま 1 塊にする形）で別に見る。YAMNet の犬らしさは yamnet-check.mjs の「Dog play pant の切り出し … を YAMNet に通した結果」の表（2026-11-30 から）。\n`;
   // 2026-11-28: 混ざり の中身ごと（clips.json の索引で ppMix が付いた本だけ。本数の多い順）。「うなり+吠え」と「うなり+人の声」で lvlDrop・音量が違うかを見る行
   const mixed = pp.filter(r => typeof r.ppMix === 'string' && r.ppMix);
   if (mixed.length) {
@@ -442,4 +442,43 @@ export function highlightsReport(featRows, yamRows, { threshold = 0.3, minSec = 
     }
   }
   return { lines, md: `### 今夜の要点\n\n${lines.map(l => `- ${l}`).join('\n')}\n\n` };
+}
+
+/**
+ * Dog play pant の切り出しを YAMNet に通した表（2026-11-30、(b) の 3 歩目）。
+ * pp: yamnet-check.mjs が切り出し（source 'PlayPant'、category `dog(pp:growl)` 等、ppType、ppMix、ppCalls）ごとに出した行
+ *     { file, category, ppMix?, ppCalls?, seconds, dog, dogSum, dogTop, top: [名前…], ms, wide?: { seconds, dog, dogSum, dogTop, top, ms } }。
+ *     dog = 塊そのまま（約 1〜2 秒、YAMNet 側でゼロ埋め）、wide = 本体 dogcheck.js と同じ「前を足して最低 2 秒の実音」（playpant-check.mjs の wide/）。
+ * 種類ごとに: 本数、犬らしさ ≥ threshold の本（塊そのまま／最低 2 秒）、犬らしさの中央値、上位クラスの最頻。
+ * 混ざり は 犬の声同士／人の声入り の 2 行も。人の声（human(pp)）が threshold 未満に落ちる割合が「YAMNet が遊びの場面の人の声を落とせるか」の答え。
+ * ESC-50・CC0 の表（thresholdReport 等）とは別の行なので、従来の数字は変わらない。pp が空なら空文字。
+ */
+export function playpantYamnetReport(pp, { threshold = 0.3, minSec = 2 } = {}) {
+  if (!pp.length) return '';
+  const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  const pc = v => v == null ? '—' : `${Math.round(v * 100)}%`;
+  const cnt = (list, get) => { const ok = list.filter(r => get(r) != null); return ok.length ? `${ok.filter(r => get(r) >= threshold).length}/${ok.length}（${Math.round(ok.filter(r => get(r) >= threshold).length / ok.length * 100)}%）` : '—'; };
+  const med = (list, get) => pc(q(list.map(get).filter(v => v != null), 0.5));
+  const mode = (list, get) => { const c = {}; for (const r of list) { const k = get(r); if (k) c[k] = (c[k] || 0) + 1; } const e = Object.entries(c).sort((a, b) => b[1] - a[1]); return e.length ? e.slice(0, 2).map(([k, v]) => `${k} ${v}`).join('・') : '—'; };
+  const narrow = r => r.dog, wide = r => r.wide?.dog ?? null, topWide = r => r.wide?.top?.[0] ?? r.top?.[0];
+  const hasWide = pp.some(r => r.wide);
+  const line = (name, list) => `| ${name} | ${list.length} | ${cnt(list, narrow)} | ${cnt(list, wide)} | ${med(list, narrow)} | ${med(list, wide)} | ${mode(list, topWide)} |\n`;
+  let md = `### Dog play pant の切り出し（${pp.length} 本）を YAMNet に通した結果（plan #14 の材料。検証専用、製品には入れない）\n\n`;
+  md += `塊そのまま（約 1〜2 秒、YAMNet 側でゼロ埋め）と、本体 dogcheck.js と同じ「前を足して最低 ${minSec} 秒の実音」の 2 通り。「犬」= 犬らしさ（犬系クラスの最大値）≥ ${threshold}。${hasWide ? '' : '**最低 2 秒の方は無い（playpant-check.mjs の wide/ が無い）。**'}\n\n`;
+  md += `| 種類 | 本 | 「犬」（塊そのまま） | 「犬」（最低 ${minSec} 秒） | 犬らしさ中央値（塊そのまま） | 同（最低 ${minSec} 秒） | 上位クラスの最頻（最低 ${minSec} 秒） |\n|---|---|---|---|---|---|---|\n`;
+  for (const cat of [...new Set(pp.map(r => r.category))]) md += line(cat, pp.filter(r => r.category === cat));
+  const mixed = pp.filter(r => typeof r.ppMix === 'string' && r.ppMix);
+  if (mixed.length) {
+    const isHuman = mix => mix.split('+').includes('人の声');
+    md += line('　混ざり: 犬の声同士', mixed.filter(r => !isHuman(r.ppMix)));
+    md += line('　混ざり: 人の声入り', mixed.filter(r => isHuman(r.ppMix)));
+  }
+  const human = pp.filter(r => r.category === 'human(pp)');
+  const get = hasWide ? wide : narrow;
+  const dogsPP = pp.filter(r => r.category.startsWith('dog') && get(r) != null), humanOk = human.filter(r => get(r) != null);
+  md += `\n- 読み方: 人の声（human(pp)）が ${threshold} 未満に落ちる割合＝YAMNet が「犬と遊んでいる人の声」を落とせるか。${humanOk.length ? `今回: 人の声 ${humanOk.filter(r => get(r) < threshold).length}/${humanOk.length} 本が落ちる（${Math.round(humanOk.filter(r => get(r) < threshold).length / humanOk.length * 100)}%）` : '人の声の本は無い'}。犬の声（dog(pp:*)）で ${threshold} 未満に落ちるのは ${dogsPP.length ? `${dogsPP.filter(r => get(r) < threshold).length}/${dogsPP.length} 本（${Math.round(dogsPP.filter(r => get(r) < threshold).length / dogsPP.length * 100)}%）` : '—'}（くんくん・息は落ちやすい: accuracy.md 2026-11-05）。\n`;
+  md += `- 注意: 部屋録りの生の音量（ESC-50・CC0 のような正規化なし）。本体の検出器が拾えなかった小さい塊（features-check の「拾えなかった理由」）も YAMNet にはそのまま通している。\n`;
+  const perClip = pp.map(r => `| ${r.file} | ${r.category} | ${r.ppMix ?? '—'} | ${(r.seconds ?? 0).toFixed(2)} | ${pc(r.dog)} | ${r.wide ? `${(r.wide.seconds ?? 0).toFixed(2)}s ${pc(r.wide.dog)}` : '—'} | ${pc(r.dogSum)} | ${(r.wide?.top ?? r.top ?? []).slice(0, 3).join(', ') || '—'} | ${r.wide?.ms ?? r.ms ?? '—'} |`).join('\n');
+  md += `\n<details><summary>切り出し 1 本ごと（${pp.length} 本）</summary>\n\n| ファイル | 種類 | 中身（混ざり） | 秒 | 犬らしさ（塊そのまま） | 最低 ${minSec} 秒（秒 犬らしさ） | 犬系の合計 | 上位3クラス | ms |\n|---|---|---|---|---|---|---|---|---|\n${perClip}\n\n</details>\n`;
+  return md + '\n';
 }
