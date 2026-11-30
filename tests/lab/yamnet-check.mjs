@@ -9,7 +9,9 @@
 // があればそれも通し、犬らしさの分布と「しきい値をいくつにすると犬を何%拾い、犬以外を何%通すか」の表を出す。
 //
 // 2026-11-30: Dog play pant の切り出し（tests/lab/data/playpant/clips/、playpant-check.mjs が置く）があればそれも通す（(b) の 3 歩目）。
-// 塊そのまま と、本体 dogcheck.js と同じ「前を足して最低 2 秒の実音」（wide/ の同名ファイル）の 2 通り。ESC-50・CC0 の表・要点 3 行とは別の行（rows には混ぜない）。
+// 本体 dogcheck.js と同じ「前を足して最低 2 秒の実音」（wide/ の同名ファイル）を通す。ESC-50・CC0 の表・要点 3 行とは別の行（rows には混ぜない）。
+// 2026-12-01: 塊そのまま（clips/）は wide/ が無い本だけ通す（11-30 の run で「最低 2 秒」との差は うなり +2 本程度と分かり、110 回 ≒ 2.5 分を節約）。
+// 両方を通して比べたいときは PLAYPANT_NARROW=1。
 //
 // 出力: 標準出力に Markdown の表、$GITHUB_STEP_SUMMARY があればそこにも追記、tests/lab/out/yamnet-result.json に生データ（切り出しは out/playpant-yamnet.json）。
 import { chromium } from '@playwright/test';
@@ -86,26 +88,33 @@ try {
       }
       rows.push({ file: d.file, category: d.category, source: d.source, seconds: +(x.length / sr).toFixed(2), ...r, clusters: d.source !== 'fixtures' ? clusters : undefined, clustersMin: d.source !== 'fixtures' ? clustersMin : undefined });
     }
-    // 2026-11-30: Dog play pant の切り出し（種類ごと。混ざり も）。1 本 = 1 塊なのでファイル全体を 1 回、wide/ に同名の「最低 2 秒」があればそれも 1 回（110 本 × 2 回 ≒ 3 分の見込み）
+    // 2026-11-30: Dog play pant の切り出し（種類ごと。混ざり も）。1 本 = 1 塊。wide/ に同名の「最低 2 秒」があればそれを 1 回（110 本 ≒ 1.5〜2.5 分）。
+    // 2026-12-01: 塊そのまま（clips/）は wide/ が無い本だけ通す（dog: null = 測っていない。表では —）。PLAYPANT_NARROW=1 なら従来どおり両方通す
     const ppRows = [];
     const ppInputs = listData({ playpant: true }).filter(d => d.source === 'PlayPant');
+    const ppBoth = process.env.PLAYPANT_NARROW === '1';
     const ppT0 = Date.now();
+    let ppNarrow = 0;
     for (const d of ppInputs) {
       try {
         const { x, sr } = readWav(d.path);
-        const r = await classify(x, sr);
-        const row = { file: d.file, category: d.category, ppType: d.ppType, ppMix: d.ppMix, ppCalls: d.ppCalls, seconds: +(x.length / sr).toFixed(2), dog: r.dog, dogSum: r.dogSum, dogTop: r.dogTop, ms: r.ms, top: r.top.slice(0, 3).map(t => t.name) };
+        const row = { file: d.file, category: d.category, ppType: d.ppType, ppMix: d.ppMix, ppCalls: d.ppCalls, seconds: +(x.length / sr).toFixed(2), dog: null, dogSum: null, dogTop: null, ms: null, top: null };
         const widePath = d.path.replace(`${path.sep}clips${path.sep}`, `${path.sep}wide${path.sep}`);
         if (widePath !== d.path && fs.existsSync(widePath)) {
           const w = readWav(widePath);
           const wr = await classify(w.x, w.sr);
           row.wide = { seconds: +(w.x.length / w.sr).toFixed(2), dog: wr.dog, dogSum: wr.dogSum, dogTop: wr.dogTop, ms: wr.ms, top: wr.top.slice(0, 3).map(t => t.name) };
         }
+        if (!row.wide || ppBoth) {
+          const r = await classify(x, sr);
+          Object.assign(row, { dog: r.dog, dogSum: r.dogSum, dogTop: r.dogTop, ms: r.ms, top: r.top.slice(0, 3).map(t => t.name) });
+          ppNarrow++;
+        }
         ppRows.push(row);
       } catch (e) { console.error('[playpant]', d.file, e?.message || e); }
     }
     const ppMd = playpantYamnetReport(ppRows);
-    if (ppRows.length) console.log(`Dog play pant の切り出し ${ppRows.length} 本（うち 最低 2 秒あり ${ppRows.filter(r => r.wide).length}）を YAMNet に通した: ${Math.round((Date.now() - ppT0) / 1000)} 秒`);
+    if (ppRows.length) console.log(`Dog play pant の切り出し ${ppRows.length} 本（最低 2 秒 ${ppRows.filter(r => r.wide).length} 本、塊そのまま ${ppNarrow} 本${ppBoth ? '、PLAYPANT_NARROW=1' : ''}）を YAMNet に通した: ${Math.round((Date.now() - ppT0) / 1000)} 秒`);
     const line = r => `| ${r.file} | ${r.category} | ${r.seconds}s | **${r.label}** | ${(r.dog * 100).toFixed(0)}% | ${(r.dogMean * 100).toFixed(0)}% | ${(r.dogSum * 100).toFixed(0)}% | ${clusterCell(r.clusters)} | ${clusterCell(r.clustersMin?.[3])} | ${r.top.slice(0, 3).map(t => `${t.name} ${(t.score * 100).toFixed(0)}%`).join(', ')} | ${r.ms} |`;
     summary = `### YAMNet 試作の結果（tfjs ${lab.tf}）\n\n${dogcheckMd}${thresholdReport(rows)}${clusterReport(rows)}${minSecReport(rows)}| ファイル | 種類 | 長さ | 判定 | 犬らしさ(最大) | 犬らしさ(平均) | 犬系の合計 | 塊ごと(最大) | 塊を最低 3 秒に | 上位3クラス | ms |\n|---|---|---|---|---|---|---|---|---|---|---|\n${rows.map(line).join('\n')}\n${ppMd}`;
     console.log(summary);

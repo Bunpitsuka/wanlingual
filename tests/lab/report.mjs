@@ -462,9 +462,12 @@ export function playpantYamnetReport(pp, { threshold = 0.3, minSec = 2 } = {}) {
   const mode = (list, get) => { const c = {}; for (const r of list) { const k = get(r); if (k) c[k] = (c[k] || 0) + 1; } const e = Object.entries(c).sort((a, b) => b[1] - a[1]); return e.length ? e.slice(0, 2).map(([k, v]) => `${k} ${v}`).join('・') : '—'; };
   const narrow = r => r.dog, wide = r => r.wide?.dog ?? null, topWide = r => r.wide?.top?.[0] ?? r.top?.[0];
   const hasWide = pp.some(r => r.wide);
+  const nNarrow = pp.filter(r => r.dog != null).length;
   const line = (name, list) => `| ${name} | ${list.length} | ${cnt(list, narrow)} | ${cnt(list, wide)} | ${med(list, narrow)} | ${med(list, wide)} | ${mode(list, topWide)} |\n`;
   let md = `### Dog play pant の切り出し（${pp.length} 本）を YAMNet に通した結果（plan #14 の材料。検証専用、製品には入れない）\n\n`;
-  md += `塊そのまま（約 1〜2 秒、YAMNet 側でゼロ埋め）と、本体 dogcheck.js と同じ「前を足して最低 ${minSec} 秒の実音」の 2 通り。「犬」= 犬らしさ（犬系クラスの最大値）≥ ${threshold}。${hasWide ? '' : '**最低 2 秒の方は無い（playpant-check.mjs の wide/ が無い）。**'}\n\n`;
+  // 2026-12-01: 塊そのまま は wide/ が無い本だけ通す（11-30 の run で比較済み）。両方通した夜（PLAYPANT_NARROW=1）はそのまま 2 通りの表になる
+  const narrowNote = nNarrow === 0 ? `塊そのまま（約 1〜2 秒、YAMNet 側でゼロ埋め）は通していない（— 。11-30 の比較で「最低 ${minSec} 秒」との差は うなり +2 本程度。両方通すには PLAYPANT_NARROW=1）。` : nNarrow < pp.length ? `塊そのまま（約 1〜2 秒、YAMNet 側でゼロ埋め）は最低 ${minSec} 秒の方が無い ${nNarrow} 本だけ通した（他は —）。` : `塊そのまま（約 1〜2 秒、YAMNet 側でゼロ埋め）と、本体 dogcheck.js と同じ「前を足して最低 ${minSec} 秒の実音」の 2 通り。`;
+  md += `本体 dogcheck.js と同じ「前を足して最低 ${minSec} 秒の実音」を通す。${narrowNote}「犬」= 犬らしさ（犬系クラスの最大値）≥ ${threshold}。${hasWide ? '' : '**最低 2 秒の方は無い（playpant-check.mjs の wide/ が無い）。**'}\n\n`;
   md += `| 種類 | 本 | 「犬」（塊そのまま） | 「犬」（最低 ${minSec} 秒） | 犬らしさ中央値（塊そのまま） | 同（最低 ${minSec} 秒） | 上位クラスの最頻（最低 ${minSec} 秒） |\n|---|---|---|---|---|---|---|\n`;
   for (const cat of [...new Set(pp.map(r => r.category))]) md += line(cat, pp.filter(r => r.category === cat));
   const mixed = pp.filter(r => typeof r.ppMix === 'string' && r.ppMix);

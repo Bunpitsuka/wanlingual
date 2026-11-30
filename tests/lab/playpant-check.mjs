@@ -98,7 +98,7 @@ function clipsWritten(zbuf, wavEntries, tables) {
       fs.mkdirSync(d, { recursive: true });
       writeWav(path.join(d, clipFileName(c)), x.subarray(a, b), sr);
       n++;
-      // 2026-11-30: 本体 dogcheck.js が YAMNet に渡すのと同じ「前を足して最低 2 秒の実音」（WIDE_SEC）。yamnet-check.mjs が clips/ と並べて通す（features-check は clips/ だけ）
+      // 2026-11-30: 本体 dogcheck.js が YAMNet に渡すのと同じ「前を足して最低 2 秒の実音」（WIDE_SEC）。yamnet-check.mjs が YAMNet に通す（2026-12-01 から wide/ だけ。clips/ は wide/ が無い本だけ。features-check は clips/ だけ）
       const w = widenClip({ begin: c.begin, end: c.end }, x.length / sr, { minSec: WIDE_SEC });
       const wd = path.join(wideOut, c.dir);
       fs.mkdirSync(wd, { recursive: true });

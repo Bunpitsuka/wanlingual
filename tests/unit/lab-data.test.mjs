@@ -312,6 +312,7 @@ test('Dog play pant の切り出しを YAMNet に通した表（2026-11-30）: �
   const md = playpantYamnetReport(rows);
   assert.match(md, /^### Dog play pant の切り出し（7 本）を YAMNet に通した結果/);
   assert.ok(!md.includes('最低 2 秒の方は無い'));
+  assert.match(md, /の 2 通り。「犬」= /, '全部に塊そのまま の値があれば従来どおり 2 通りの説明（PLAYPANT_NARROW=1 の夜）');
   // うなり 3 本: 塊そのまま ≥0.3 は 1（0.6）、最低 2 秒は 2（0.5・0.7）。中央値 0.2 → 20%、wide 0.5 → 50%。上位 1 位の最頻は Growling・Dog・Speech 各 1 → 上 2 つ
   assert.match(md, /\| dog\(pp:growl\) \| 3 \| 1\/3（33%） \| 2\/3（67%） \| 20% \| 50% \| Growling 1・Dog 1 \|\n/);
   assert.match(md, /\| human\(pp\) \| 2 \| 1\/2（50%） \| 1\/2（50%） \| 40% \| 35% \| Speech 2 \|\n/, '2 本の中央値は上側（floor(0.5·2) 番目）');
@@ -330,4 +331,32 @@ test('Dog play pant の切り出しを YAMNet に通した表（2026-11-30）: �
   assert.match(md2, /今回: 人の声 2\/2 本が落ちる（100%）。犬の声（dog\(pp:\*\)）で 0\.5 未満に落ちるのは 4\/5 本（80%）/);
   assert.match(md2, /\| P-01_000250\.wav \| dog\(pp:growl\) \| — \| 1\.20 \| 20% \| — \| 25% \| Growling, Dog, Animal \| 800 \|/);
   assert.equal(playpantYamnetReport([]), '');
+});
+
+test('Dog play pant の切り出しを YAMNet に通した表（2026-12-01）: 塊そのまま を通していない本（dog: null）は — で、本数・読み方・1 本ごとの表は最低 2 秒の値だけで出る。一部だけ通した夜はその本数を書く', async () => {
+  const { playpantYamnetReport } = await import('../lab/report.mjs');
+  const r = (file, category, wideDog, top, extra = {}) => ({ file, category, source: 'PlayPant', seconds: 1.2, dog: null, dogSum: null, dogTop: null, ms: null, top: null, wide: { seconds: 2, dog: wideDog, dogSum: Math.min(1, wideDog + 0.05), dogTop: top[0], ms: 900, top }, ...extra });
+  const rows = [
+    r('P-01_000250.wav', 'dog(pp:growl)', 0.5, ['Growling', 'Dog', 'Animal']), r('P-02_003000.wav', 'dog(pp:growl)', 0.1, ['Speech', 'Inside, small room', 'Dog']),
+    r('P-01_010000.wav', 'human(pp)', 0.02, ['Speech', 'Female speech, woman speaking', 'Narration, monologue']),
+    r('P-05_000100.wav', 'dog(pp:mixed)', 0.2, ['Speech', 'Growling', 'Animal'], { ppMix: 'うなり+人の声', ppCalls: 4 }),
+  ];
+  const md = playpantYamnetReport(rows);
+  assert.match(md, /^### Dog play pant の切り出し（4 本）を YAMNet に通した結果/);
+  assert.match(md, /塊そのまま（約 1〜2 秒、YAMNet 側でゼロ埋め）は通していない（— 。.*PLAYPANT_NARROW=1）。「犬」= 犬らしさ/);
+  assert.ok(!md.includes('最低 2 秒の方は無い'));
+  // 塊そのまま の列は —、最低 2 秒の列はそのまま
+  assert.match(md, /\| dog\(pp:growl\) \| 2 \| — \| 1\/2（50%） \| — \| 50% \| Growling 1・Speech 1 \|\n/);
+  assert.match(md, /\| human\(pp\) \| 1 \| — \| 0\/1（0%） \| — \| 2% \| Speech 1 \|\n/);
+  assert.match(md, /\| 　混ざり: 人の声入り \| 1 \| — \| 0\/1（0%） \| — \| 20% \| Speech 1 \|\n/);
+  assert.match(md, /\| 　混ざり: 犬の声同士 \| 0 \| — \| — \| — \| — \| — \|\n/);
+  // 読み方の行は最低 2 秒の値: 人の声 1/1 が落ちる、犬の声 3 本のうち 0.3 未満は 2（0.1・0.2）
+  assert.match(md, /今回: 人の声 1\/1 本が落ちる（100%）。犬の声（dog\(pp:\*\)）で 0\.3 未満に落ちるのは 2\/3 本（67%）/);
+  assert.match(md, /\| P-05_000100\.wav \| dog\(pp:mixed\) \| うなり\+人の声 \| 1\.20 \| — \| 2\.00s 20% \| — \| Speech, Growling, Animal \| 900 \|/);
+  // 一部だけ塊そのまま を通した（wide/ が無かった本）なら、その本数を書き、その本は塊そのまま の値で読む
+  const part = [...rows, { file: 'P-09_000500.wav', category: 'dog(pp:bark)', source: 'PlayPant', seconds: 1.5, dog: 0.9, dogSum: 0.95, dogTop: 'Dog', ms: 800, top: ['Dog', 'Animal', 'Bark'] }];
+  const md2 = playpantYamnetReport(part);
+  assert.match(md2, /は最低 2 秒の方が無い 1 本だけ通した（他は —）。/);
+  assert.match(md2, /\| dog\(pp:bark\) \| 1 \| 1\/1（100%） \| — \| 90% \| — \| Dog 1 \|\n/);
+  assert.match(md2, /\| P-09_000500\.wav \| dog\(pp:bark\) \| — \| 1\.50 \| 90% \| — \| 95% \| Dog, Animal, Bark \| 800 \|/);
 });
