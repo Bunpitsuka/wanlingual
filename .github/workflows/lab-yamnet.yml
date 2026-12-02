@@ -23,7 +23,7 @@ jobs:
       # ffmpeg の apt-get は 2026-11-19（30 分）・11-20（6 分 timeout）と 2 晩つづけて止まったので無くした。
       # CC0 の mp3 → WAV は上で入れた Chromium の Web Audio で復号する（tests/lab/decode.mjs。ffmpeg の復号と波形が一致することは作業環境で確認済み）
       # 2026-11-25: Dog play pant の音声 zip（377 MB）も落とす（PLAYPANT_AUDIO=1。ファイルに流し込む。Zenodo から 1〜数分の見込み。届かなければ飛ばす）
-      - name: 検証データを取得（ESC-50 は GitHub raw、CC0 5 本は Hugging Face、Dog play pant の注釈と音声 zip は Zenodo。届かなければ飛ばす。mp3 は Chromium で WAV に）
+      - name: 検証データを取得（ESC-50 は GitHub raw、CC0 5 本は Hugging Face、Dog play pant の注釈と音声 zip・FSD50K のメタデータは Zenodo。届かなければ飛ばす。mp3 は Chromium で WAV に）
         run: node tests/lab/fetch-data.mjs
         env: { PLAYPANT_AUDIO: '1' }
       # 2026-11-24: Dog play pant（Readme は CC BY-NC 4.0 → 検証専用）の注釈を読む。声の種類（Growl / Whine / Bark …）ごとの件数と長さ。
@@ -34,6 +34,10 @@ jobs:
       # 2026-12-01: 塊そのまま（clips/）は wide/ が無い本だけ通す（11-30 の run で比較済み。110 回 ≒ 2.5 分の節約。両方通すなら PLAYPANT_NARROW=1）
       - name: Dog play pant の注釈（声の種類ごとの件数・1 回の長さ）と音声 zip の WAV 一覧・塊の切り出し
         run: node tests/lab/playpant-check.mjs
+      # 2026-12-03: FSD50K（Zenodo 4060432）のメタデータだけ（ground truth と metadata の zip。音声 24 GB は落とさない）で、犬系クラスのクリップ数をライセンスごとに数える
+      # （商用で使える CC0 / CC BY の在庫調べ。datasets.md 次の一手 2）。届かなければ何も出さずに終わる
+      - name: FSD50K のメタデータ（犬系クラスのクリップ数をライセンスごとに。音声は落とさない）
+        run: node tests/lab/fsd50k-check.mjs
       - name: 本体の吠え検出・ルールに本物の音を通す（Dog play pant の切り出しは種類ごとの表に）
         run: node tests/lab/features-check.mjs
       - name: tfjs の SRI（改ざん検知ハッシュ）が CDN の中身と一致するか

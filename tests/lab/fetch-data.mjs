@@ -10,6 +10,7 @@
 // 3. Dog play pant（Zenodo 18972388。2026-11-24。Readme は CC BY-NC 4.0 → ESC-50 と同じ検証専用）: 注釈 zip（約 123 KB）と Metadata.csv。
 //    音声 zip（約 377 MB）は PLAYPANT_AUDIO=1 のときだけ（2026-11-25。Actions の lab-yamnet で付ける。ファイルに流し込むので メモリに全部は持たない）。
 //    Zenodo に届かなければ飛ばす（この作業環境からは届かない。Actions では API の /content ＋ UA 付きなら届く）。
+// 4. FSD50K（Zenodo 4060432、2026-12-03）: ground truth と metadata の zip だけ（犬系クラスのクリップ数をライセンスごとに数える。音声は落とさない）。届かなければ飛ばす。
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -17,6 +18,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { toWavWithChromium } from './decode.mjs';
 import { PLAYPANT, playpantUrl, ZENODO_HEADERS, clipIndexMap } from './playpant.mjs';
+import { FSD50K, fsd50kUrl, pickFsd50kFiles } from './fsd50k.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const DATA = path.join(here, 'data');
@@ -147,6 +149,28 @@ export async function fetchAll() {
   if (files.length) await get(`https://huggingface.co/datasets/${repo}/resolve/main/README.md`, cc0Readme, { optional: true });
 
   await fetchPlayPant();
+  await fetchFsd50k();
+}
+
+/**
+ * FSD50K（Zenodo 4060432）のメタデータだけ（2026-12-03、datasets.md 次の一手 2）: 記録 JSON → ground truth zip（dev/eval/vocabulary の CSV、約 2 MB）と
+ * metadata zip（クリップごとのライセンス入りの JSON。数 MB〜数十 MB の見込み、ファイルに流し込む）。音声（dev 24 GB・eval 5 GB）は落とさない。
+ * 届かなければ飛ばす（この作業環境からは届かない。Actions では Dog play pant と同じ API の /content ＋ UA で届くはず）。取れた数を返す。
+ */
+export async function fetchFsd50k() {
+  const dir = path.join(DATA, 'fsd50k');
+  const rec = path.join(dir, 'record.json');
+  await get(`https://zenodo.org/api/records/${FSD50K.record}`, rec, { optional: true, headers: ZENODO_HEADERS });
+  const names = pickFsd50kFiles(fs.existsSync(rec) ? fs.readFileSync(rec, 'utf8') : null);
+  let k = 0;
+  for (const name of [names.groundTruth, names.metadata]) {
+    const dst = path.join(dir, name);
+    for (const api of [true, false]) {
+      if (await get(fsd50kUrl(name, { api }), dst, { optional: true, headers: ZENODO_HEADERS, timeoutMs: 10 * 60_000, stream: true })) { k++; break; }
+    }
+  }
+  console.log(`FSD50K (Zenodo, ${FSD50K.license}): ${k}/2 ファイル（ground truth と metadata の zip。音声は落とさない）`);
+  return k;
 }
 
 /**
