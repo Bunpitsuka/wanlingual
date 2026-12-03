@@ -16,6 +16,7 @@ import { listData } from './fetch-data.mjs';
 import { eventDistReport, eventToneReport, mfccReport, lvlDropReport, playpantFeatureReport } from './report.mjs';
 import { clustersFromEvents, resampleTo16k, YAMNET_SR } from '../../app/lab/yamnet.js';
 import { mfccOfEvents } from '../../tools/mfcc-bench.mjs';
+import { toneOfEvents, growlReport } from './growl.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 2026-11-26: Dog play pant の切り出し（playpant-check.mjs が置く）は別に数えて別の表に出す（ESC-50・CC0 の集計・要点 3 行・features-result.json は変えない）
@@ -43,7 +44,9 @@ const analyze = d => {
   });
   // peakDb（2026-11-27）: フレーム RMS のピークを dBFS で。本体の絶対しきい値 0.004 ≒ −48 dBFS の下なら検出器は何も拾えない（くんくん 1/7 の理由を見る列）
   const peakDb = a.peak > 0 ? +(20 * Math.log10(a.peak)).toFixed(1) : -120;
-  return { ...d, path: undefined, sr, seconds: +(x.length / sr).toFixed(2), events, mfcc, clusterDrops, n: f.n, lvlDrop: +f.lvlDrop.toFixed(2), dur: +f.dur.toFixed(3), gap: +f.gap.toFixed(3), f0: Math.round(f.f0), cent: Math.round(f.cent), gapCv: +f.gapCv.toFixed(2), peak: +a.peak.toFixed(3), peakDb, thr: +a.thr.toFixed(4), top: r ? top(r).k : null, topP: r ? +Math.max(...Object.values(r)).toFixed(2) : null };
+  // tone（2026-12-04、plan #13b 設計メモ 8）: 声 1 回ごとに本体と同じ窓で、本体の pitch() と直し案 pitchStrict()（貼り付き対策）、「ざらつき」acPeak を出す（うなり を拾う数字の下調べ。本体は変えていない）
+  const tone = toneOfEvents(x, sr, a);
+  return { ...d, path: undefined, sr, seconds: +(x.length / sr).toFixed(2), events, mfcc, clusterDrops, tone, n: f.n, lvlDrop: +f.lvlDrop.toFixed(2), dur: +f.dur.toFixed(3), gap: +f.gap.toFixed(3), f0: Math.round(f.f0), cent: Math.round(f.cent), gapCv: +f.gapCv.toFixed(2), peak: +a.peak.toFixed(3), peakDb, thr: +a.thr.toFixed(4), top: r ? top(r).k : null, topP: r ? +Math.max(...Object.values(r)).toFixed(2) : null };
 };
 const rows = data.map(analyze);
 const ppRows = ppData.map(analyze);
@@ -71,6 +74,7 @@ md += eventToneReport(rows); // 同じく、声 1 回ごとの f0・cent・level
 md += mfccReport(rows); // MFCC c1〜c12 の平均が くんくん／うなり で吠え（ESC-50 40 本）から離れるか（#13。分かれなければ本体に入れない）
 md += lvlDropReport(rows); // 塊ごとの lvlDrop が くんくん／うなり で吠えより大きいか（#13b。`uneven` の境目 1.5→5.5 dB をこの数字で決める）
 md += playpantFeatureReport(ppRows, rows); // Dog play pant の切り出し（種類ごと 20 本まで、複数頭）の lvlDrop・MFCC（2026-11-26。無ければ空）
+md += growlReport(ppRows, rows).md; // うなり を拾う数字（ピッチの直し案の貼り付き・取れない、acPeak、cent）を種類ごとに（2026-12-04。基準 ESC-50・参考 CC0 の行つき）
 console.log(md);
 fs.mkdirSync(path.join(here, 'out'), { recursive: true });
 fs.writeFileSync(path.join(here, 'out/features-result.json'), JSON.stringify({ at: new Date().toISOString(), rows }, null, 1));

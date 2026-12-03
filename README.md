@@ -42,6 +42,8 @@ tests/
                      同じ塊を「前を足して最低 2 秒」にしたもの（本体 dogcheck.js が YAMNet に渡す形、widenClip）も data/playpant/wide/ に置き、yamnet-check.mjs が
                      wide/ を YAMNet に通して種類ごとの犬らしさの表（playpantYamnetReport）を出す（ESC-50・CC0 の表とは別、out/playpant-yamnet.json。
                      塊そのまま clips/ は wide/ が無い本だけ。両方通して比べるなら PLAYPANT_NARROW=1。2026-12-01）
+                     growl.mjs は うなり を拾う数字の下調べ（plan #13b 設計メモ 8、2026-12-04）: 本体 pitch() の直し案 pitchStrict（貼り付き対策）と「ざらつき」acPeak を
+                     声 1 回ごとに本体と同じ窓で出し、features-check.mjs が種類ごとの表（貼り付き・取れない・acPeak・cent）を最後に足す。本体には入れていない
 tools/og-image.mjs   OGP 画像（app/icons/og.png）の生成。mascot.js の絵と本体の色・フォントで HTML を組み、Playwright の Chromium で撮る
 tools/screenshots.mjs  docs/screenshots/ を E2E の絵（tests/e2e/screenshots/）から更新する（`npm run test:e2e && npm run shots`）
 tools/mfcc-bench.mjs   plan #13 の下調べ: ライブラリ無しの自前 MFCC（13 次元）の手順と、1 秒あたりの処理時間の計測（`node tools/mfcc-bench.mjs`。本体には入れていない。
