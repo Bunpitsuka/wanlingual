@@ -1,4 +1,7 @@
-// growl.mjs — うなり を拾う数字の下調べ（plan #13b 設計メモ 8、2026-12-04。純粋関数、tests/lab だけ。本体 app/ は触らない）
+// growl.mjs — うなり を拾う数字の下調べ（plan #13b 設計メモ 8、2026-12-04。純粋関数、tests/lab だけ）
+//
+// 2026-12-05: 直し案 (i)〜(iii) を本体 features.js の pitch() に入れた（sw wl-v17）。以後 pitchStrict().f0 と本体 pitch() は同じ値になるので、
+// 表の「本体 f0 の貼り付き」は 0、「本体 f0 中央値」=「直した f0 中央値」になるはず（なっていなければ本体と lab がずれている）。acPeak は引き続き lab だけ。
 //
 // docs/accuracy.md 2026-11-27・12-02 の結論 5: 本体 features.js の pitch() は、低くてざらついた音（うなり）だと自己相関が
 // lag 0 から単調に下がるだけなので、最大が探索の下端（1392〜1422 Hz）に貼り付く。直す案 (i)〜(iii) を本体に入れる前に、
@@ -110,8 +113,8 @@ export function growlReport(pp, base, { ceilHz = 1300 } = {}) {
   for (const cat of [...new Set(ppT.map(r => r.category))]) groups.push([cat, ppT.filter(r => r.category === cat)]);
   for (const r of baseT.filter(r => r.source === 'CC0')) groups.push([`（参考）CC0 ${r.file}`, [r]]);
   if (!groups.length) return { md: '', result: {} };
-  let md = `### うなり を拾う数字の下調べ（plan #13b 設計メモ 8、2026-12-04。本体のピッチ推定の直し案 (i)〜(iii) と「ざらつき」acPeak。tests/lab だけ、本体は変えていない）\n\n`;
-  md += `声 1 回ごとに、本体と同じ窓で 本体の \`pitch()\` と 直し案の \`pitchStrict()\`（最初に 0 を切るまで探さない＋局所最大だけ＋候補が無ければ 0）を掛けた。「貼り付き」は f0 ≥ ${ceilHz} Hz（探索の下端 1392〜1422 Hz に貼り付いた値）。acPeak は候補の中の最大の正規化自己相関（0〜1。周期がはっきりした吠えは高く、ざらついた うなり は低いはず）。\n\n`;
+  let md = `### うなり を拾う数字（plan #13b 設計メモ 8、2026-12-04。ピッチ推定の直し (i)〜(iii) と「ざらつき」acPeak。**2026-12-05 に直しを本体 \`pitch()\` に入れた（wl-v17）**）\n\n`;
+  md += `声 1 回ごとに、本体と同じ窓で 本体の \`pitch()\` と lab の \`pitchStrict()\`（最初に 0 を切るまで探さない＋局所最大だけ＋候補が無ければ 0）を掛けた。12-05 からは両方とも同じ中身なので、「本体 f0 の貼り付き」が 0 で「本体 f0 中央値」＝「直した f0 中央値」なら本体に直しが入っている。「貼り付き」は f0 ≥ ${ceilHz} Hz（探索の下端 1392〜1422 Hz に貼り付いた値）。acPeak は候補の中の最大の正規化自己相関（0〜1。周期がはっきりした吠えは高く、ざらついた うなり は低いはず）。\n\n`;
   md += `| 種類 | 本 | 声 | 本体 f0 の貼り付き | 直した f0: 取れない | 直した f0 中央値 Hz（取れた声） | 本体 f0 中央値 Hz | acPeak 中央値（25–75%） | acPeak < 0.5 | cent 中央値 Hz |\n|---|---|---|---|---|---|---|---|---|---|\n`;
   const result = {};
   for (const [name, list] of groups) {
@@ -122,7 +125,7 @@ export function growlReport(pp, base, { ceilHz = 1300 } = {}) {
     result[name] = { clips: list.length, events: ev.length, stuck, zero, f0StrictMedian: q(f0S, 0.5), acPeakMedian: q(ac, 0.5), centMedian: q(cents, 0.5) };
     md += `| ${name} | ${list.length} | ${ev.length} | ${pct(stuck, ev.length)} | ${pct(zero, ev.length)} | ${fi(q(f0S, 0.5))} | ${fi(q(f0, 0.5))} | ${f2(q(ac, 0.5))}（${f2(q(ac, 0.25))}–${f2(q(ac, 0.75))}） | ${pct(ac.filter(v => v < 0.5).length, ac.length)} | ${fi(q(cents, 0.5))} |\n`;
   }
-  md += `\n- 読み方: (1) 直し案で うなり の「貼り付き」が 0 になり、吠え（基準）の f0 が変わらなければ、本体の \`pitch()\` に (i)〜(iii) を入れてよい（正解ラベルが来てから）。(2) うなり の acPeak 中央値が吠えの 25% 点より下で、くんくん・息 とも分かれるなら、威嚇 の \`lowP\`（f0 の低さ）の代わりに「ざらつき」が候補になる。cent の低さが同じ向きなら 2 本目の数字。(3) どちらも吠えと重なるなら、うなり はルールでは拾わず kNN（飼い主が教えた声）に任せる。\n`;
+  md += `\n- 読み方: (1) 本体の \`pitch()\` に直しが入った 12-05 以降は、うなり の「貼り付き」が 0・本体 f0 中央値が 100〜200 Hz（12-04 の run では 133 Hz）・吠え（基準）の f0 が 12-04 以前と変わらないことの確認。(2) うなり の acPeak 中央値が吠えの 25% 点より下で、くんくん・息 とも分かれるなら、威嚇 の \`lowP\`（f0 の低さ）の代わりに「ざらつき」が候補になる。cent の低さが同じ向きなら 2 本目の数字。(3) どちらも吠えと重なるなら、うなり はルールでは拾わず kNN（飼い主が教えた声）に任せる。\n`;
   md += `- 注意: うなり の多くは本体の検出器が拾えない小さい声（−39 dBFS 中央値）なので、ここに出る声は拾えた本（うなり 16/20）だけ。遊びの うなり なので 威嚇 の正解ではない。\n`;
   return { md: md + '\n', result };
 }

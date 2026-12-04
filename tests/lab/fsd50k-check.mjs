@@ -10,14 +10,34 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA } from './fetch-data.mjs';
 import { zipIndex, zipExtract, isJunk } from './playpant.mjs';
-import { FSD50K, parseVocabulary, parseGroundTruth, clipLicenses, countDogClips, fsd50kReport, pickFsd50kFiles } from './fsd50k.mjs';
+import { FSD50K, parseVocabulary, parseGroundTruth, clipLicenses, countDogClips, fsd50kReport, pickFsd50kFiles, recordFiles, fmtBytes } from './fsd50k.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = path.join(DATA, 'fsd50k');
 const recFile = path.join(dir, 'record.json');
-const names = pickFsd50kFiles(fs.existsSync(recFile) ? fs.readFileSync(recFile, 'utf8') : null);
+const recText = fs.existsSync(recFile) ? fs.readFileSync(recFile, 'utf8') : null;
+const names = pickFsd50kFiles(recText);
+const recFilesList = recordFiles(recText);
 const gtZip = path.join(dir, names.groundTruth), metaZip = path.join(dir, names.metadata);
-if (!fs.existsSync(gtZip)) { console.log('FSD50K の ground truth zip が無い（Zenodo に届かなかったか、まだ落としていない）。先に node tests/lab/fetch-data.mjs'); process.exit(0); }
+/** Zenodo の記録のファイル一覧（名前と大きさ）と、このランナーの空きディスク。eval 音声 zip（約 5 GB）の見積もり用（2026-12-05）。ground truth zip が無い夜でも出す */
+function recordListMd() {
+  let md = '';
+  if (recFilesList.length) {
+    // eval 音声 zip（約 5 GB）の見積もり（2026-12-05、datasets.md 次の一手 2）: 分割 .z01 + .zip か 1 本か、合計が Actions のディスクに入るか
+    const audio = recFilesList.filter(f => /audio/i.test(f.key));
+    const total = recFilesList.reduce((p, f) => p + (f.size ?? 0), 0);
+    let free = null; try { const st = fs.statfsSync(here); free = st.bavail * st.bsize; } catch {}
+    md += `- Zenodo の記録のファイル一覧（${recFilesList.length} 本、合計 ${fmtBytes(total)}）: ${recFilesList.map(f => `${f.key}（${fmtBytes(f.size)}）`).join('、')}\n`;
+    md += `- 音声の zip: ${audio.length ? audio.map(f => `${f.key} ${fmtBytes(f.size)}`).join('、') + `（eval 系の合計 ${fmtBytes(audio.filter(f => /eval/i.test(f.key)).reduce((p, f) => p + (f.size ?? 0), 0))}）` : '（名前に audio の付くものが無い）'}。このランナーの空きディスク: ${free == null ? '?' : fmtBytes(free)}（落とす＋展開で eval 系の合計の約 2 倍が要る）\n`;
+  } else if (names.keys.length) md += `- Zenodo の記録のファイル一覧: ${names.keys.join('、')}\n`;
+  return md;
+}
+if (!fs.existsSync(gtZip)) {
+  const md = 'FSD50K の ground truth zip が無い（Zenodo に届かなかったか、まだ落としていない）。先に node tests/lab/fetch-data.mjs\n' + recordListMd();
+  console.log(md);
+  if (process.env.GITHUB_STEP_SUMMARY && recFilesList.length) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### FSD50K のメタデータ\n${md}\n`);
+  process.exit(0);
+}
 
 /** zip の中からパスの末尾が名前（正規表現）に合う 1 件を文字列で */
 function readEntry(zbuf, idx, re) {
@@ -38,7 +58,7 @@ if (fs.existsSync(metaZip)) {
   metaIdx = zipIndex(metaBuf).filter(e => !isJunk(e.name));
   md += `- FSD50K の metadata zip（${(metaBuf.length / 1e6).toFixed(1)} MB）: ${metaIdx.length} ファイル: ${listOf(metaIdx)}\n`;
 } else md += `- FSD50K の metadata zip は無い（ライセンスはここに入っているはず。届かなかった）\n`;
-if (names.keys.length) md += `- Zenodo の記録のファイル一覧: ${names.keys.join('、')}\n`;
+md += recordListMd();
 
 if (!vocab || !dev) {
   md += `- **vocabulary.csv / dev.csv が zip の中に見つからない** → 上の一覧の名前に合わせて fsd50k-check.mjs の正規表現を直す\n`;

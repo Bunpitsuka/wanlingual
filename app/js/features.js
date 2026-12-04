@@ -27,7 +27,16 @@ export function fft(re, im) {
   }
 }
 
-/** 自己相関による基本周波数の推定（90〜1400Hz）。信頼できなければ 0 */
+/**
+ * 自己相関による基本周波数の推定（90〜1400Hz）。信頼できなければ 0。
+ * 2026-12-05（plan #13b 設計メモ 8）: 低くてざらついた音（うなり）だと自己相関が lag 0 から単調に下がるだけで、
+ * 最大が探索の下端（≈1400 Hz）に貼り付いていた（docs/accuracy.md 2026-11-27・12-02 結論 5）。直し (i)〜(iii):
+ *   (i)  自己相関が最初に 0 を切る lag までは探さない（切らなければ候補なし → 0）
+ *   (ii) 局所最大（両隣より大きい）だけを候補にする
+ *   (iii) 候補が無い・最大が 0.3 以下なら 0（取れない）
+ * 探索範囲・重なりの正規化・放物線補間・しきい値は前と同じ。tests/lab/growl.mjs の pitchStrict() と同じ中身
+ * （lab-yamnet の run 47175099412: うなり 36 回の貼り付き 17 回 → 取れない 1 回・中央値 133 Hz、吠えは 3% 以内で不変）。
+ */
 export function pitch(seg, sr) {
   const N = seg.length;
   let e = 0;
@@ -35,16 +44,25 @@ export function pitch(seg, sr) {
   if (e < 1e-6) return 0;
   const minL = Math.floor(sr / 1400), maxL = Math.floor(sr / 90);
   const ac = new Float32Array(maxL + 2);
-  let best = 0, bl = 0;
-  for (let L = minL; L <= maxL + 1; L++) {
+  ac[0] = 1;
+  for (let L = 1; L <= maxL + 1 && L < N; L++) {
     let s = 0;
     for (let i = 0; i < N - L; i++) s += seg[i] * seg[i + L];
     ac[L] = s / e * N / (N - L); // 重なる長さで正規化（しないと短いラグ＝高い声に偏る）
   }
-  for (let L = minL; L <= maxL; L++) if (ac[L] > best) { best = ac[L]; bl = L; }
-  if (best <= 0.3) return 0;
+  // (i) 最初に 0 を切る lag。maxL までに切らなければ「単調に下がるだけ」（ローパスしたノイズ・ほぼ直流）→ 取れない
+  let zero = -1;
+  for (let L = 1; L <= maxL; L++) if (ac[L] <= 0) { zero = L; break; }
+  if (zero < 0) return 0;
+  // (ii) 局所最大だけ。探索の下端 minL より前は見ない
+  let best = 0, bl = 0;
+  for (let L = Math.max(minL, zero + 1); L <= maxL; L++) {
+    if (ac[L] > ac[L - 1] && ac[L] >= ac[L + 1] && ac[L] > best) { best = ac[L]; bl = L; }
+  }
+  // (iii) 候補が無い・弱い → 0
+  if (!bl || best <= 0.3) return 0;
   // 放物線補間でラグを小数まで詰める（整数ラグだけだと高い声ほど粗くなる: 44.1kHz で 620Hz 付近は 1 ラグ ≒ 9Hz）
-  const a = ac[bl - 1] ?? best, b = best, c = ac[bl + 1] ?? best;
+  const a = ac[bl - 1], b = best, c = ac[bl + 1];
   const den = a - 2 * b + c;
   const delta = den !== 0 ? 0.5 * (a - c) / den : 0;
   return sr / (bl + Math.max(-0.5, Math.min(0.5, delta)));

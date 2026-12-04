@@ -38,13 +38,16 @@ function wav(path) {
   return { x, sr };
 }
 
-test('pitchStrict: ローパスしたノイズは本体 pitch() だと探索の下端（≈1400 Hz）に貼り付くが、直し案では 0（取れない）', () => {
+test('pitchStrict: ローパスしたノイズは 0（取れない）。本体 pitch() も 2026-12-05 に同じ直しが入ったので 0（12-04 までは ≈1400 Hz に貼り付いていた）', () => {
   const x = pinkish();
-  const p = pitch(x, SR);
-  assert.ok(p >= 1300, '本体の pitch() が上限に貼り付く: ' + p);
   const s = pitchStrict(x, SR);
   assert.equal(s.f0, 0);
   assert.ok(s.acPeak < 0.5, 'acPeak は低い（ざらつき）: ' + s.acPeak);
+  assert.equal(pitch(x, SR), 0, '本体の pitch() も取れない（貼り付かない）');
+  // 本体と lab は同じ中身: 合成音 3 種で f0 が一致
+  for (const seg of [pinkish(5, 0.9), pulses(140, 150, 7), pulses(600, 620, 8), white(9)]) {
+    assert.equal(pitch(seg, SR), pitchStrict(seg, SR).f0, '本体 pitch() と pitchStrict() の f0 が同じ');
+  }
 });
 
 test('pitchStrict: 250 Hz 前後のパルス列は本体と同じ値（±5 Hz）で、acPeak が高い。白色ノイズは 0 で acPeak < 0.3', () => {

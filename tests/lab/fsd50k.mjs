@@ -18,6 +18,23 @@ export function fsd50kUrl(name, { api = true } = {}) {
   return playpantUrl(name, { api }).replace(/\/records\/\d+\//, `/records/${FSD50K.record}/`);
 }
 
+/**
+ * Zenodo の記録 JSON の files → [{ key, size }]（size はバイト、無ければ null。順は記録どおり）。
+ * eval 音声 zip（約 5 GB、分割 .z01 + .zip か 1 本か）が Actions のディスクに入るかの見積もり用（2026-12-05、datasets.md 次の一手 2）。読めなければ []。
+ */
+export function recordFiles(recordJson) {
+  let d; try { d = typeof recordJson === 'string' ? JSON.parse(recordJson) : recordJson; } catch { d = null; }
+  return (d?.files ?? []).filter(f => typeof f?.key === 'string').map(f => ({ key: f.key, size: Number.isFinite(f.size) ? f.size : null }));
+}
+
+/** バイト → 「1.2 GB」「377.4 MB」「123 KB」（null は「?」） */
+export function fmtBytes(n) {
+  if (n == null) return '?';
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GB';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + ' MB';
+  return Math.round(n / 1e3) + ' KB';
+}
+
 /** Zenodo の記録 JSON の files から、ground truth と metadata の zip の名前を選ぶ（名前が変わっていても拾う。無ければ既定の名前） */
 export function pickFsd50kFiles(recordJson) {
   let d; try { d = typeof recordJson === 'string' ? JSON.parse(recordJson) : recordJson; } catch { d = null; }

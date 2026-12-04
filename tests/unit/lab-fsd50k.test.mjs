@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FSD50K, fsd50kUrl, pickFsd50kFiles, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
+import { FSD50K, fsd50kUrl, pickFsd50kFiles, recordFiles, fmtBytes, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
 import { unzip, isJunk } from '../lab/playpant.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -23,6 +23,20 @@ test('Zenodo の URL と記録 JSON からのファイル名の選び方（無�
   assert.deepEqual(pickFsd50kFiles(null), { groundTruth: 'FSD50K.ground_truth.zip', metadata: 'FSD50K.metadata.zip', keys: [] });
   assert.deepEqual(pickFsd50kFiles('not json').keys, []);
   assert.equal(pickFsd50kFiles({ files: [{ key: 'FSD50K.audio_metadata.zip' }, { key: 'fsd50k_metadata_v2.zip' }] }).metadata, 'fsd50k_metadata_v2.zip', 'audio の付く名前は選ばない');
+});
+
+test('recordFiles: 記録 JSON の files を名前と大きさで並べる（size が無ければ null、読めなければ []）。fmtBytes は GB/MB/KB', () => {
+  const rec = { files: [{ key: 'FSD50K.eval_audio.z01', size: 4294967296 }, { key: 'FSD50K.eval_audio.zip', size: 850000000 }, { key: 'FSD50K.metadata.zip' }, { bad: 1 }] };
+  assert.deepEqual(recordFiles(rec), [
+    { key: 'FSD50K.eval_audio.z01', size: 4294967296 }, { key: 'FSD50K.eval_audio.zip', size: 850000000 }, { key: 'FSD50K.metadata.zip', size: null },
+  ]);
+  assert.deepEqual(recordFiles(JSON.stringify(rec)).length, 3);
+  assert.deepEqual(recordFiles(null), []);
+  assert.deepEqual(recordFiles('not json'), []);
+  assert.equal(fmtBytes(4294967296), '4.29 GB');
+  assert.equal(fmtBytes(377400000), '377.4 MB');
+  assert.equal(fmtBytes(123456), '123 KB');
+  assert.equal(fmtBytes(null), '?');
 });
 
 test('parseCsv: 引用符の中のカンマ・改行・"" を扱い、CRLF と BOM と空行を吸収する', () => {

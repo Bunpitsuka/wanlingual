@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import * as features from '../../app/js/features.js';
 import { analyzeSamples } from '../../app/js/features.js';
 import { rules, predict, knn, neighbors, growth, tally, explain, terms, WEIGHTS, CATS } from '../../app/js/classify.js';
 
@@ -21,6 +22,28 @@ test('4連吠え: 回数・間隔・ピッチが合成値に近い', () => {
   assert.ok(Math.abs(a.feats.gap - 0.30) < 0.06, 'gap≈300ms: ' + a.feats.gap);
   assert.ok(a.feats.f0 > 520 && a.feats.f0 < 760, 'f0≈620Hz: ' + a.feats.f0);
   assert.ok(a.feats.dur > 0.07 && a.feats.dur < 0.2, 'dur: ' + a.feats.dur);
+});
+
+test('pitch(): ローパスしたノイズ（うなり の自己相関の真似）は 0、低いパルス列は ≈145 Hz、吠え・長声の fixtures の f0 は直す前（2026-12-04）と同じ', () => {
+  const { pitch } = features;
+  const SR = 48000, WIN = 2048;
+  const rng = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - 0.5; };
+  // lag 0 から単調に下がるだけの音: 直す前は探索の下端（≈1400 Hz）に貼り付いていた（docs/accuracy.md 2026-11-27）
+  const r = rng(1), noise = new Float32Array(WIN);
+  for (let i = 0, y = 0; i < WIN; i++) { y = 0.97 * y + 0.03 * r(); noise[i] = y * 20; }
+  assert.equal(pitch(noise, SR), 0);
+  // 140 → 150 Hz に揺れるパルス列（うなり の帯。完全に周期的だと 1 オクターブ下に出る既知の弱点があるので少し動かす）
+  const r2 = rng(2), low = new Float32Array(WIN);
+  for (let i = 0, ph = 0; i < WIN; i++) { ph += (140 + 10 * i / WIN) / SR; const p = ph % 1; low[i] = (p < 0.08 ? Math.exp(-p * 40) : 0) + 0.02 * r2(); }
+  const lp = pitch(low, SR);
+  assert.ok(lp > 135 && lp < 155, '低いパルス列: ' + lp);
+  // fixtures: 直す前の値（events[].f0）と 0.1 Hz 以内で同じ
+  const before = { bark4: [661.6, 653.4, 653.7, 653.8], howl: [419.3], mic10s: [685.2, 694.2, 687.0, 533.3, 527.9] };
+  for (const [name, f0s] of Object.entries(before)) {
+    const { x, sr } = wav(`../fixtures/${name}.wav`);
+    const a = analyzeSamples(x, sr, name === 'mic10s' ? { thrAbs: 0.01 } : {});
+    assert.deepEqual(a.events.map(e => +e.f0.toFixed(1)), f0s, name);
+  }
 });
 
 test('長い1声: 1回・長い', () => {
