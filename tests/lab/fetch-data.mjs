@@ -11,6 +11,9 @@
 //    音声 zip（約 377 MB）は PLAYPANT_AUDIO=1 のときだけ（2026-11-25。Actions の lab-yamnet で付ける。ファイルに流し込むので メモリに全部は持たない）。
 //    Zenodo に届かなければ飛ばす（この作業環境からは届かない。Actions では API の /content ＋ UA 付きなら届く）。
 // 4. FSD50K（Zenodo 4060432、2026-12-03）: ground truth と metadata の zip だけ（犬系クラスのクリップ数をライセンスごとに数える。音声は落とさない）。届かなければ飛ばす。
+//    eval 音声 zip（6.26 GB・分割 2 つ）は FSD50K_AUDIO=1 のときだけ（2026-12-06。lab-yamnet ではなく手で起こす lab-fsd50k-audio だけが付ける。毎晩は落とさない）。
+//
+//   node tests/lab/fetch-data.mjs --fsd50k   # FSD50K だけ（ESC-50・HF・Dog play pant は触らない。lab-fsd50k-audio 用）
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -18,7 +21,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { toWavWithChromium } from './decode.mjs';
 import { PLAYPANT, playpantUrl, ZENODO_HEADERS, clipIndexMap } from './playpant.mjs';
-import { FSD50K, fsd50kUrl, pickFsd50kFiles } from './fsd50k.mjs';
+import { FSD50K, fsd50kUrl, pickFsd50kFiles, pickEvalAudioParts } from './fsd50k.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const DATA = path.join(here, 'data');
@@ -170,7 +173,45 @@ export async function fetchFsd50k() {
     }
   }
   console.log(`FSD50K (Zenodo, ${FSD50K.license}): ${k}/2 ファイル（ground truth と metadata の zip。音声は落とさない）`);
+  if (process.env.FSD50K_AUDIO === '1') await fetchFsd50kAudio();
+  else console.log('FSD50K の eval 音声 zip（6.26 GB・分割 2 つ）は FSD50K_AUDIO=1 のときだけ落とす');
   return k;
+}
+
+/**
+ * FSD50K の eval 音声 zip（`FSD50K.eval_audio.z01` 3.22 GB + `FSD50K.eval_audio.zip` 3.04 GB。2026-12-06、datasets.md 次の一手 2）を
+ * 記録 JSON のファイル一覧の順（.z01 → .zip）にファイルへ流し込んで落とす。1 本 90 分で諦める。大きさが記録と合わなければ消して失敗にする。
+ * 戻り値 { parts: [{ key, size, path, seconds }], ok }（ok は全部そろったか）。リポジトリには入れない（tests/lab/data/ は .gitignore 済み）。
+ * 毎晩は落とさない（lab-fsd50k-audio を手で起こしたときだけ）。dev（6 分割・約 18 GB）は落とさない。
+ */
+export async function fetchFsd50kAudio() {
+  const dir = path.join(DATA, 'fsd50k');
+  const rec = path.join(dir, 'record.json');
+  const parts = pickEvalAudioParts(fs.existsSync(rec) ? fs.readFileSync(rec, 'utf8') : null);
+  if (!parts.length) { console.log('FSD50K の eval 音声: 記録 JSON に eval_audio の分割が見つからない（record.json が無いか名前が変わった）'); return { parts: [], ok: false }; }
+  const out = [];
+  let ok = true;
+  for (const p of parts) {
+    const dst = path.join(dir, p.key);
+    const t0 = Date.now();
+    const had = fs.existsSync(dst) && fs.statSync(dst).size > 0;
+    let got = false;
+    for (const api of [true, false]) {
+      if (await get(fsd50kUrl(p.key, { api }), dst, { optional: true, headers: ZENODO_HEADERS, timeoutMs: 90 * 60_000, stream: true })) { got = true; break; }
+    }
+    const seconds = (Date.now() - t0) / 1000;
+    if (got && p.size != null && fs.statSync(dst).size !== p.size) {
+      console.warn(`FSD50K の ${p.key}: 大きさが記録と違う（${fs.statSync(dst).size} ≠ ${p.size}）→ 消す`);
+      fs.rmSync(dst, { force: true }); got = false;
+    }
+    if (got) console.log(`FSD50K の ${p.key}: ${(fs.statSync(dst).size / 1e9).toFixed(2)} GB（${had ? 'すでにあった' : Math.round(seconds) + ' 秒'}）`);
+    else { console.log(`FSD50K の ${p.key}: 届かなかった`); ok = false; }
+    out.push({ key: p.key, size: got ? fs.statSync(dst).size : null, path: dst, seconds: had ? null : seconds });
+  }
+  // 取得にかかった秒を fsd50k-audio.mjs の Summary に載せるために残す
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'eval_audio.fetch.json'), JSON.stringify({ at: new Date().toISOString(), parts: out.map(p => ({ key: p.key, size: p.size, seconds: p.seconds })) }, null, 1));
+  return { parts: out, ok };
 }
 
 /**
@@ -216,5 +257,6 @@ export async function fetchPlayPantAudio() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await fetchAll();
+  if (process.argv.includes('--fsd50k')) await fetchFsd50k();
+  else await fetchAll();
 }

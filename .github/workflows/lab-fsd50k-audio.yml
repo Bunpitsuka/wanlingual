@@ -1,0 +1,45 @@
+# FSD50K（Zenodo 4060432）の eval 音声 zip（6.26 GB・分割 2 つ）を **1 度だけ** 落として、商用可（既定は CC0）の犬のクリップだけを抜く（2026-12-06、datasets.md 次の一手 2）。
+# 手で起こす（workflow_dispatch）だけ。push では動かない。毎晩の lab-yamnet にはこの取得を入れない（30 分の枠に 6 GB は入らないため、別のワークフローにした）。
+# 抜いた WAV（CC0 なので再配布に支障なし）と ID の一覧は成果物 fsd50k-cc0 に 90 日残す（次の夜の lab-yamnet から使う形はこれから）。
+# お金もアカウントも要らない（Zenodo は匿名で落とせる）。dev 音声（6 分割・約 18 GB）は落とさない。
+name: lab-fsd50k-audio
+on:
+  workflow_dispatch:
+    inputs:
+      kinds:
+        description: '抜く区分（カンマ区切り。CC0 か CC0,CC BY。CC BY は投稿者の表示が要るので既定では抜かない）'
+        default: 'CC0'
+        required: false
+permissions:
+  contents: read
+jobs:
+  extract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170  # 6.26 GB の取得が Dog play pant 377 MB の 100〜460 秒から見て 30〜120 分の見込み
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: 空きディスク（取得 6.3 GB ＋ 抜いた WAV の分が要る）
+        run: df -h . | tail -1
+      - name: FSD50K のメタデータと eval 音声 zip（分割 2 つ、6.26 GB）を Zenodo から落とす
+        run: node tests/lab/fetch-data.mjs --fsd50k
+        env: { FSD50K_AUDIO: '1' }
+      - name: 犬系クラスの ID をライセンスごとに（out/fsd50k-dogs.json）
+        run: node tests/lab/fsd50k-check.mjs
+      - name: eval 音声 zip から商用可の犬のクリップだけ抜く（zip はメモリに読まず位置指定で。CRC 照合）
+        run: node tests/lab/fsd50k-audio.mjs
+        env: { FSD50K_KINDS: "${{ inputs.kinds || 'CC0' }}" }
+      - name: 落とした zip を消す（成果物に入れない）
+        if: always()
+        run: rm -f tests/lab/data/fsd50k/*eval_audio*.z* ; ls -la tests/lab/data/fsd50k/ || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fsd50k-cc0
+          path: |
+            tests/lab/data/fsd50k/cc0/
+            tests/lab/out/
+          retention-days: 90
+          if-no-files-found: ignore

@@ -35,6 +35,16 @@ export function fmtBytes(n) {
   return Math.round(n / 1e3) + ' KB';
 }
 
+/**
+ * Zenodo の記録 JSON の files から eval 音声 zip の分割ファイルを zip の順に選ぶ → [{ key, size }]（`.z01`, … , `.zip`。2026-12-06）。
+ * 名前に eval と audio が入る `.zNN` / `.zip`。dev（6 分割・約 18 GB）は選ばない。無ければ []。
+ */
+export function pickEvalAudioParts(recordJson) {
+  const files = recordFiles(recordJson).filter(f => /eval/i.test(f.key) && /audio/i.test(f.key) && /\.(z\d+|zip)$/i.test(f.key));
+  const num = k => { const m = /\.z(\d+)$/i.exec(k); return m ? Number(m[1]) : Infinity; };
+  return files.sort((a, b) => num(a.key) - num(b.key) || a.key.localeCompare(b.key));
+}
+
 /** Zenodo の記録 JSON の files から、ground truth と metadata の zip の名前を選ぶ（名前が変わっていても拾う。無ければ既定の名前） */
 export function pickFsd50kFiles(recordJson) {
   let d; try { d = typeof recordJson === 'string' ? JSON.parse(recordJson) : recordJson; } catch { d = null; }
@@ -195,4 +205,25 @@ export function fsd50kReport(res, { source = `FSD50K（Zenodo ${FSD50K.record}�
   }
   s += `- 音声は dev 24 GB（zip 6 分割）・eval 5 GB で Actions には大きすぎ、Freesound の個別ダウンロードはアカウントが要る（社長の判断）。ここでは在庫（件数と ID）だけ\n`;
   return s;
+}
+
+/**
+ * eval 音声 zip から抜いた CC0 の犬のクリップの表（Summary 用。2026-12-06）。
+ * res = { parts: [{ key, size, seconds }]（落とした分割。seconds は取得にかかった秒）, entries: zip の中のファイル数, kinds: [{ kind, dir, stock: 在庫の ID 数（dev+eval）, found: zip にあった数, extracted: 抜けた数, bytes, seconds, wavs: [{ id, seconds, sr, ch, bits }], errors: [文字列] }], extractSeconds }
+ */
+export function fsd50kAudioReport(res) {
+  const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
+  let md = `**FSD50K の eval 音声 zip から商用可の犬のクリップだけ抜く（音声は tests/lab/data/ に置くだけで、リポジトリにも製品にも入れない）**\n`;
+  if (!res.parts?.length) return md + '- eval 音声 zip が無い（落としていない）\n';
+  md += `- 落とした分割: ${res.parts.map(p => `${p.key}（${fmtBytes(p.size)}${p.seconds != null ? `、${Math.round(p.seconds)} 秒` : ''}）`).join('、')}＝合計 ${fmtBytes(res.parts.reduce((s, p) => s + (p.size ?? 0), 0))}。zip の中のファイル ${res.entries.toLocaleString()} 本\n`;
+  md += `\n| 区分 | 在庫の ID（dev+eval） | eval の zip にあった | 抜けた | 合計 | 長さの合計 | 1 本の長さ 中央値（最短〜最長） | サンプリング周波数 | 所要秒 |\n|---|---:|---:|---:|---:|---:|---:|---|---:|\n`;
+  for (const k of res.kinds) {
+    const secs = k.wavs.map(w => w.seconds);
+    const srs = Object.entries(k.wavs.reduce((m, w) => { m[w.sr] = (m[w.sr] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]).map(([sr, n]) => `${(sr / 1000).toFixed(1)} kHz ${n}`).join('・');
+    md += `| ${k.kind} → \`${k.dir}/\` | ${k.stock} | ${k.found} | ${k.extracted} | ${fmtBytes(k.bytes)} | ${secs.length ? (secs.reduce((a, b) => a + b, 0) / 60).toFixed(1) + ' 分' : '—'} | ${secs.length ? `${med(secs).toFixed(1)} 秒（${Math.min(...secs).toFixed(1)}〜${Math.max(...secs).toFixed(1)}）` : '—'} | ${srs || '—'} | ${Math.round(k.seconds)} |\n`;
+    for (const e of k.errors.slice(0, 10)) md += `- ${k.kind}: ${e}\n`;
+    if (k.errors.length > 10) md += `- ${k.kind}: ほか ${k.errors.length - 10} 件\n`;
+  }
+  md += `- 抜くのにかかった時間 ${Math.round(res.extractSeconds)} 秒。ID（Freesound）は out/fsd50k-cc0.json。CC BY は投稿者の表示（クレジット）が要るので、既定では抜かない（FSD50K_KINDS に CC BY を足せば \`ccby/\` に抜ける）\n`;
+  return md;
 }

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FSD50K, fsd50kUrl, pickFsd50kFiles, recordFiles, fmtBytes, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
+import { FSD50K, fsd50kUrl, pickFsd50kFiles, recordFiles, fmtBytes, pickEvalAudioParts, fsd50kAudioReport, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
 import { unzip, isJunk } from '../lab/playpant.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -118,4 +118,32 @@ test('countDogClips + fsd50kReport: クラス × ライセンスの件数、「�
   const res3 = countDogClips([{ index: 0, label: 'Speech', mid: '' }], [{ name: 'dev', rows: [], lic: new Map() }]);
   assert.match(fsd50kReport(res3), /見つからない/);
   assert.doesNotMatch(fsd50kReport(res3), /\| クラス \|/);
+});
+
+test('pickEvalAudioParts: eval 音声の分割だけを .z01 → .zip の順に（dev・metadata は選ばない。無ければ []）', () => {
+  const rec = { files: [
+    { key: 'FSD50K.dev_audio.z01', size: 4e9 }, { key: 'FSD50K.eval_audio.zip', size: 3.04e9 }, { key: 'FSD50K.metadata.zip', size: 6.7e6 },
+    { key: 'FSD50K.eval_audio.z01', size: 3.22e9 }, { key: 'FSD50K.dev_audio.zip', size: 2e9 }, { key: 'FSD50K.ground_truth.zip', size: 3e5 },
+  ] };
+  assert.deepEqual(pickEvalAudioParts(rec).map(f => f.key), ['FSD50K.eval_audio.z01', 'FSD50K.eval_audio.zip']);
+  assert.deepEqual(pickEvalAudioParts({ files: [{ key: 'FSD50K.eval_audio.zip' }, { key: 'FSD50K.eval_audio.z02' }, { key: 'FSD50K.eval_audio.z01' }] }).map(f => f.key), ['FSD50K.eval_audio.z01', 'FSD50K.eval_audio.z02', 'FSD50K.eval_audio.zip']);
+  assert.deepEqual(pickEvalAudioParts(null), []);
+  assert.deepEqual(pickEvalAudioParts({ files: [{ key: 'FSD50K.dev_audio.zip' }] }), []);
+});
+
+test('fsd50kAudioReport: 落とした分割・区分ごとの本数と長さ・所要秒の表（zip が無ければ一言）', () => {
+  assert.match(fsd50kAudioReport({ parts: [] }), /eval 音声 zip が無い/);
+  const md = fsd50kAudioReport({
+    parts: [{ key: 'FSD50K.eval_audio.z01', size: 3.22e9, seconds: 1200 }, { key: 'FSD50K.eval_audio.zip', size: 3.04e9, seconds: 1100.4 }], entries: 10231,
+    kinds: [{ kind: 'CC0', dir: 'cc0', stock: 241, found: 86, extracted: 85, bytes: 90e6, seconds: 12.3, errors: ['12345: zip: CRC が合わない'],
+      wavs: [{ id: '1', seconds: 2.5, sr: 44100 }, { id: '2', seconds: 10, sr: 44100 }, { id: '3', seconds: 30, sr: 48000 }] }],
+    extractSeconds: 15,
+  });
+  assert.match(md, /FSD50K\.eval_audio\.z01（3\.22 GB、1200 秒）、FSD50K\.eval_audio\.zip（3\.04 GB、1100 秒）＝合計 6\.26 GB。zip の中のファイル 10,231 本/);
+  assert.match(md, /\| CC0 → `cc0\/` \| 241 \| 86 \| 85 \| 90\.0 MB \| 0\.7 分 \| 10\.0 秒（2\.5〜30\.0） \| 44\.1 kHz 2・48\.0 kHz 1 \| 12 \|/);
+  assert.match(md, /- CC0: 12345: zip: CRC が合わない/);
+  assert.match(md, /抜くのにかかった時間 15 秒/);
+  const none = fsd50kAudioReport({ parts: [{ key: 'a.zip', size: 1e9, seconds: null }], entries: 3, kinds: [{ kind: 'CC0', dir: 'cc0', stock: 0, found: 0, extracted: 0, bytes: 0, seconds: 0, wavs: [], errors: [] }], extractSeconds: 0 });
+  assert.match(none, /\| CC0 → `cc0\/` \| 0 \| 0 \| 0 \| 0 KB \| — \| — \| — \| 0 \|/);
+  assert.match(none, /a\.zip（1\.00 GB）/);
 });
