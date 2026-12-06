@@ -297,6 +297,20 @@ test('Dog play pant の切り出しの表（2026-11-26）: 種類ごとに 本�
   // 基準（ESC-50）が無くても表は出る（MFCC の列は —、lvlDrop の基準は — ）
   assert.match(playpantFeatureReport(rows, []), /吠えの塊 0 個、中央値 — dB/);
   assert.match(playpantFeatureReport(rows, []), /\| dog\(pp:whine\) \| 2 \| 2 \| 2 \| 5\.5 \|.*\| — \|\n/);
+  // 2026-12-07: ルール判定 1 位の列。top が 1 本も無ければ列は — で 威嚇 の行は出ない
+  assert.match(md, /\| dog\(pp:growl\) \| 3 \| 2 \| 1 \|.*\| −48 dBFS 以下 1 \| — \|\n/);
+  assert.ok(!md.includes('威嚇** が 1 位'), 'top が無ければ 威嚇 の行は出ない');
+  assert.match(md, /\| P-01_000250\.wav \| dog\(pp:growl\) \|.*\| -20\.0 \|  \| — \|\n/);
+  const withTop = rows.map(r => r.file === 'P-01_000250.wav' ? { ...r, top: 'threat', topP: 0.41 } : r.file === 'P-02_003000.wav' ? { ...r, top: 'alarm', topP: 0.3 } : r.file === 'P-07_000100.wav' ? { ...r, top: 'threat', topP: 0.5 } : r.file === 'P-03_001000.wav' ? { ...r, top: 'threat' } : r);
+  const md2 = playpantFeatureReport(withTop, base);
+  // うなり: 拾えた 2 本が 威嚇 1・警戒 1（多い順、同数なら名前順＝alarm が先）。P-03 は拾えていない（n=0）ので top があっても数えない
+  assert.match(md2, /\| dog\(pp:growl\) \| 3 \| 2 \| 1 \|.*\| −48 dBFS 以下 1 \| 警戒 1・威嚇 1 \|\n/);
+  assert.match(md2, /\| dog\(pp:whine\) \| 2 \| 2 \| 2 \|.*\| — \| — \|\n/, 'top の無い種類は —');
+  assert.match(md2, /\| dog\(pp:mixed\) \| 4 \| 1 \| 1 \|.*\| 威嚇 1 \|\n/);
+  assert.match(md2, /- ルール判定で \*\*威嚇\*\* が 1 位になった本（.*）: dog\(pp:growl\) 1\/2・dog\(pp:mixed\) 1\/1。/);
+  assert.match(md2, /\| P-01_000250\.wav \| dog\(pp:growl\) \|.*\| -20\.0 \|  \| 威嚇 41% \|\n/);
+  assert.match(md2, /\| P-02_003000\.wav \| dog\(pp:growl\) \|.*\| 警戒 30% \|\n/);
+  assert.match(md2, /\| P-03_001000\.wav \| dog\(pp:growl\) \|.*\| −48 dBFS 以下 \| — \|\n/, '拾えていない本は top があっても —');
   // listData は既定では切り出しを含めない（yamnet-check・highlights は従来どおり）
   assert.ok(listData().every(d => d.source !== 'PlayPant'));
 });

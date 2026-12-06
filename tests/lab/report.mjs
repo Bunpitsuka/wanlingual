@@ -1,4 +1,5 @@
 // YAMNet 実測結果の集計（純粋関数。単体テストあり）
+import { CAT } from '../../app/js/classify.js'; // 2026-12-07: ルール判定 1 位の列の気持ちの名前（playpantFeatureReport）
 /** 本物の犬と犬以外があれば、しきい値ごとの「犬を拾う率」「犬以外を通す率」の表と分布を返す。無ければ空文字 */
 export function thresholdReport(rows) {
   const dogs = rows.filter(r => r.category.startsWith('dog')), others = rows.filter(r => r.source === 'ESC-50' && !r.category.startsWith('dog'));
@@ -303,6 +304,8 @@ export function lvlDropReport(rows, { evenMax = 1.5, unevenMin = 5.5, midDb = 4 
  * 2026-11-27: ピーク dBFS の中央値（rows[].peakDb。無ければ —）と「拾えなかった理由」（n=0 の本: ピークが −48 dBFS 以下＝絶対しきい値の下／45 ms 未満）の列、1 本ごとの表にも同じ 2 列。
  * 2026-11-28: 1 本ごとの表に「注釈の回数」（rows[].ppCalls）と「中身」（rows[].ppMix、混ざり の「うなり+吠え／キャン」）の列。混ざり は中身ごとの行（本数・拾えた・lvlDrop 中央値・ピーク中央値）も出す。
  * どちらも clips.json（playpant-check.mjs の索引）が無ければ —。
+ * 2026-12-07: 「ルール判定 1 位」の列（rows[].top＝本体 classify.rules の 1 位のキー、rows[].topP＝その割合。拾えた本だけ）。種類の行は内訳（威嚇 3・警戒 1）、
+ * 1 本ごとの表は 1 位と %。あわせて 威嚇 が 1 位の本数を種類ごとに 1 行（wl-v17 のピッチ直しで低い f0 が取れるようになった副作用の見積もり）。top が 1 本も無ければ列は — で行は出ない。
  * pp が空なら空文字。
  */
 export function playpantFeatureReport(pp, base, { zMin = 2, nCoef = 12, midDb = 4 } = {}) {
@@ -317,7 +320,16 @@ export function playpantFeatureReport(pp, base, { zMin = 2, nCoef = 12, midDb = 
   const types = [...new Set(pp.map(r => r.category))];
   let md = `### Dog play pant の切り出し（種類ごと ${pp.length} 本）を本体の検出器に通した結果（#13b・#13 の材料。検証専用、製品には入れない）\n\n`;
   md += `2 層目の注釈の時刻で切り出した塊（本体 mic.js と同じ区切り・余白）ごとに、本体と同じ \`analyzeSamples()\` を掛けた。lvlDrop は 2 回以上鳴いた本だけ（基準: ESC-50 の吠えの塊 ${refDrops.length} 個、中央値 ${f1(q(refDrops, 0.5))} dB・75% 点 ${f1(q(refDrops, 0.75))} dB・>${midDb} dB ${share(refDrops, v => v > midDb)}）。MFCC は 16 kHz に落としてから（基準: ESC-50 吠え ${mfccDogs.length} 本の 平均 ± σ、|z| ≥ ${zMin} を「離れた係数」）。\n\n`;
-  md += `| 種類 | 本 | 声を拾えた | 2 回以上 | lvlDrop 中央値 dB | 25–75% | 最大 | >${midDb} dB | 1 回の長さ ms | f0 Hz | cent Hz | 吠えから離れた MFCC 係数 | ピーク dBFS 中央値 | 拾えなかった理由 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n`;
+  md += `| 種類 | 本 | 声を拾えた | 2 回以上 | lvlDrop 中央値 dB | 25–75% | 最大 | >${midDb} dB | 1 回の長さ ms | f0 Hz | cent Hz | 吠えから離れた MFCC 係数 | ピーク dBFS 中央値 | 拾えなかった理由 | ルール判定 1 位（拾えた本） |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n`;
+  // 2026-12-07: ルール判定 1 位（rows[].top、本体 classify.rules の 1 位。features-check.mjs が拾えた本に付ける）の内訳。
+  // wl-v17 のピッチ直し（12-05）で 息 257・うめき 172・混ざり 195 Hz も `lowP` に入るようになったので、威嚇 が 1 位になる本数を種類ごとに見る列（terms()・重みは触らない）
+  const label = k => CAT[k]?.label ?? k;
+  const topNote = list => {
+    const det = list.filter(r => r.n > 0 && typeof r.top === 'string');
+    if (!det.length) return '—';
+    const c = {}; for (const r of det) c[r.top] = (c[r.top] || 0) + 1;
+    return Object.entries(c).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, v]) => `${label(k)} ${v}`).join('・');
+  };
   // 2026-11-27: 拾えなかった本（n=0）の理由。本体 features.js は rms > thr（thr ≥ 絶対しきい値 0.004 ≒ −48 dBFS）のフレームを声にし、45 ms 未満は捨てる。
   // ピークが −48 dBFS 以下なら 1 フレームも越えられない（遠い・小さい声）。ピークが越えているのに 0 回なら、越えた区間が 45 ms 未満（短い）
   const absDb = Math.round(20 * Math.log10(0.004)); // features.js の opts.thrAbs 既定 0.004 → −48
@@ -338,12 +350,20 @@ export function playpantFeatureReport(pp, base, { zMin = 2, nCoef = 12, midDb = 
     const far = ref && m.length ? farCoefs([0, ...mfccStats(m, nCoef).map(s => s.mu)], ref, { zMin }) : '—';
     const f0s = det.map(r => r.f0).filter(v => v > 0);
     const peaks = list.filter(hasPeak).map(r => r.peakDb);
-    result[cat] = { n: list.length, detected: det.length, multi: multi.length, lvlDropMedian: q(d, 0.5), far, peakDbMedian: q(peaks, 0.5), missed: missedNote(list) };
-    md += `| ${cat} | ${list.length} | ${det.length} | ${multi.length} | ${f1(q(d, 0.5))} | ${d.length ? `${f1(q(d, 0.25))}–${f1(q(d, 0.75))}` : '—'} | ${d.length ? f1(Math.max(...d)) : '—'} | ${share(d, v => v > midDb)} | ${fi(q(det.map(r => r.dur * 1000), 0.5))} | ${fi(q(f0s, 0.5))} | ${fi(q(det.map(r => r.cent), 0.5))} | ${far} | ${f1(q(peaks, 0.5))} | ${missedNote(list)} |\n`;
+    result[cat] = { n: list.length, detected: det.length, multi: multi.length, lvlDropMedian: q(d, 0.5), far, peakDbMedian: q(peaks, 0.5), missed: missedNote(list), top: topNote(list) };
+    md += `| ${cat} | ${list.length} | ${det.length} | ${multi.length} | ${f1(q(d, 0.5))} | ${d.length ? `${f1(q(d, 0.25))}–${f1(q(d, 0.75))}` : '—'} | ${d.length ? f1(Math.max(...d)) : '—'} | ${share(d, v => v > midDb)} | ${fi(q(det.map(r => r.dur * 1000), 0.5))} | ${fi(q(f0s, 0.5))} | ${fi(q(det.map(r => r.cent), 0.5))} | ${far} | ${f1(q(peaks, 0.5))} | ${missedNote(list)} | ${topNote(list)} |\n`;
   }
   md += `\n- 読み方: くんくん・うなり の lvlDrop 中央値が吠えの 75% 点（${f1(q(refDrops, 0.75))} dB）より上なら、CC0 1 本ずつの結果（くんくん 5.0〜5.5 dB、うなり 2.4 dB）が複数頭でも成り立つ。人の声（human）は犬以外の誤検出の材料（本体は音量だけなので拾うのが普通。YAMNet で落とす分）。\n`;
   md += `- 「拾えなかった理由」: 本体の検出器は フレーム RMS > しきい値（絶対しきい値 0.004 ≒ ${dbs} が下限）を声にし、45 ms 未満は捨てる。ピークが ${dbs} 以下の本は 1 フレームも越えられない（遠い・小さい声＝本体でも検出に掛からない）。越えているのに 0 回なら、越えた区間が 45 ms 未満。\n`;
   md += `- 注意: 遊びの場面の録音（犬と人が一緒にいる）なので、塊の余白に人の声や物音が入ることがある。違う種類が混ざった塊は種類の行からは外し、**dog(pp:mixed)** の行（本体 mic.js がそのまま 1 塊にする形）で別に見る。YAMNet の犬らしさは yamnet-check.mjs の「Dog play pant の切り出し … を YAMNet に通した結果」の表（2026-11-30 から）。\n`;
+  // 2026-12-07: 威嚇 が 1 位になった本（ピッチ直しの副作用の見積もり）を 1 行に。ルール判定の付いた本が 1 本も無ければ出さない
+  const withTop = pp.filter(r => r.n > 0 && typeof r.top === 'string');
+  let topLine = '';
+  if (withTop.length) {
+    const line = types.map(cat => { const det = withTop.filter(r => r.category === cat); return det.length ? `${cat} ${det.filter(r => r.top === 'threat').length}/${det.length}` : null; }).filter(Boolean).join('・');
+    topLine = `- ルール判定で **威嚇** が 1 位になった本（拾えた本のうち。\`lowP\` は f0 ≤ 500 Hz で正、200 Hz 以下で 1）: ${line}。うなり 以外（息・うめき・混ざり）で多ければ wl-v17 のピッチ直しの副作用（f0 が本当に低い声を 威嚇 に寄せる）。正解ラベルが無いので当たり外れは言えない\n`;
+  }
+  md += topLine;
   // 2026-11-28: 混ざり の中身ごと（clips.json の索引で ppMix が付いた本だけ。本数の多い順）。「うなり+吠え」と「うなり+人の声」で lvlDrop・音量が違うかを見る行
   const mixed = pp.filter(r => typeof r.ppMix === 'string' && r.ppMix);
   if (mixed.length) {
@@ -362,8 +382,8 @@ export function playpantFeatureReport(pp, base, { zMin = 2, nCoef = 12, midDb = 
     };
     md += `- 混ざり を 2 つに分けると: ${pool('犬の声同士', mixed.filter(r => !isHuman(r.ppMix)))}／${pool('人の声入り', mixed.filter(r => isHuman(r.ppMix)))}\n`;
   }
-  const perClip = pp.map(r => `| ${r.file} | ${r.category} | ${r.ppMix ?? '—'} | ${Number.isFinite(r.ppCalls) ? r.ppCalls : '—'} | ${(r.seconds ?? 0).toFixed(2)} | ${r.n} | ${r.n >= 2 ? f1(r.lvlDrop) : '—'} | ${r.n ? Math.round(r.dur * 1000) : '—'} | ${r.f0 || '—'} | ${r.cent || '—'} | ${hasPeak(r) ? f1(r.peakDb) : '—'} | ${r.n === 0 ? whyMissed(r) : ''} |`).join('\n');
-  md += `\n<details><summary>切り出し 1 本ごと（${pp.length} 本）</summary>\n\n| ファイル | 種類 | 中身（混ざり） | 注釈の回数 | 秒 | 回数 | lvlDrop | 長さ ms | f0 | cent | ピーク dBFS | 拾えなかった理由 |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n${perClip}\n\n</details>\n`;
+  const perClip = pp.map(r => `| ${r.file} | ${r.category} | ${r.ppMix ?? '—'} | ${Number.isFinite(r.ppCalls) ? r.ppCalls : '—'} | ${(r.seconds ?? 0).toFixed(2)} | ${r.n} | ${r.n >= 2 ? f1(r.lvlDrop) : '—'} | ${r.n ? Math.round(r.dur * 1000) : '—'} | ${r.f0 || '—'} | ${r.cent || '—'} | ${hasPeak(r) ? f1(r.peakDb) : '—'} | ${r.n === 0 ? whyMissed(r) : ''} | ${r.n > 0 && typeof r.top === 'string' ? `${label(r.top)}${Number.isFinite(r.topP) ? ` ${Math.round(r.topP * 100)}%` : ''}` : '—'} |`).join('\n');
+  md += `\n<details><summary>切り出し 1 本ごと（${pp.length} 本）</summary>\n\n| ファイル | 種類 | 中身（混ざり） | 注釈の回数 | 秒 | 回数 | lvlDrop | 長さ ms | f0 | cent | ピーク dBFS | 拾えなかった理由 | ルール判定 1 位 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n${perClip}\n\n</details>\n`;
   return md + '\n';
 }
 
