@@ -227,3 +227,47 @@ export function fsd50kAudioReport(res) {
   md += `- 抜くのにかかった時間 ${Math.round(res.extractSeconds)} 秒。ID（Freesound）は out/fsd50k-cc0.json。CC BY は投稿者の表示（クレジット）が要るので、既定では抜かない（FSD50K_KINDS に CC BY を足せば \`ccby/\` に抜ける）\n`;
   return md;
 }
+
+/**
+ * FSD50K の ground truth の印（labels）→ 声の種類の粗い分け（2026-12-08。気持ちのラベルは無いので、Bark／Growling の印だけで分ける）。
+ * 吠え+うなり / 吠え / うなり / Dog だけ（Bark も Growling も無い＝くんくん・息・遠吠えなどかもしれない）。印が無ければ '（印なし）'
+ */
+export function fsd50kKind(labels) {
+  if (!Array.isArray(labels)) return '（印なし）';
+  const bark = labels.some(l => /^bark$/i.test(l)), growl = labels.some(l => /^growling$/i.test(l));
+  return bark && growl ? '吠え+うなり' : bark ? '吠え' : growl ? 'うなり' : 'Dog だけ';
+}
+
+/**
+ * lab-yamnet が成果物 fsd50k-cc0 から置いた CC0 の犬の WAV の一覧 → Markdown（Summary 用。2026-12-08、datasets.md 次の一手 2）。
+ * rows = [{ id, seconds, sr, labels? }]（labels は eval.csv の印。無ければ種類は出さない）。opts.runId は成果物の run（90 日で切れる）。
+ * まだ本体の検出器にも YAMNet にも通さない（それは次の歩）。rows が空なら「取れていない」の 1 行。
+ */
+export function fsd50kCc0Report(rows, { runId = null } = {}) {
+  let s = `**FSD50K の CC0 の犬（lab-fsd50k-audio の成果物 fsd50k-cc0${runId ? `、run ${runId}` : ''}。商用可、製品に入れてよい素材）**\n`;
+  if (!rows?.length) return s + `- 成果物から WAV が 1 本も取れていない（成果物の 90 日が切れたか、取得に失敗。ワークフローの env FSD50K_CC0_RUN_ID を新しい run に書き換える）\n`;
+  const secs = rows.map(r => r.seconds).filter(Number.isFinite);
+  const sorted = [...secs].sort((a, b) => a - b);
+  const med = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : 0;
+  const srs = Object.entries(rows.reduce((m, r) => { const k = r.sr ?? '?'; m[k] = (m[k] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]).map(([sr, n]) => `${sr === '?' ? '?' : (sr / 1000).toFixed(1) + ' kHz'} ${n}`).join('・');
+  s += `- WAV **${rows.length} 本**、長さの合計 **${(secs.reduce((a, b) => a + b, 0) / 60).toFixed(1)} 分**、1 本 中央値 ${med.toFixed(1)} 秒（${sorted.length ? `${sorted[0].toFixed(1)}〜${sorted[sorted.length - 1].toFixed(1)}` : '—'}）、サンプリング周波数 ${srs || '—'}\n`;
+  const withLabels = rows.filter(r => Array.isArray(r.labels));
+  if (withLabels.length) {
+    const kinds = ['吠え', '吠え+うなり', 'うなり', 'Dog だけ'];
+    const by = Object.fromEntries(kinds.map(k => [k, []]));
+    for (const r of withLabels) by[fsd50kKind(r.labels)].push(r);
+    s += `\n| 種類（eval.csv の印） | 本 | 長さの合計 | 1 本の長さ 中央値 |\n|---|---:|---:|---:|\n`;
+    for (const k of kinds) {
+      const rs = by[k];
+      if (!rs.length) { s += `| ${k} | 0 | — | — |\n`; continue; }
+      const ss = rs.map(r => r.seconds).filter(Number.isFinite).sort((a, b) => a - b);
+      const m = ss.length ? (ss.length % 2 ? ss[(ss.length - 1) / 2] : (ss[ss.length / 2 - 1] + ss[ss.length / 2]) / 2) : 0;
+      s += `| ${k} | ${rs.length} | ${(ss.reduce((a, b) => a + b, 0) / 60).toFixed(1)} 分 | ${m.toFixed(1)} 秒 |\n`;
+    }
+    if (withLabels.length < rows.length) s += `- 印が引けなかった本 ${rows.length - withLabels.length}（eval.csv に無い ID）\n`;
+    s += `- 「Dog だけ」は Bark も Growling も付いていない本（くんくん・息・遠吠え・物音混じりかもしれない。聞かないと分からない）。FSD50K の印は 1 本に複数付く\n`;
+  } else s += `- 種類（Bark／Growling の印）は ground truth zip（eval.csv）が無いので出していない\n`;
+  s += `\n<details><summary>1 本ごと（${rows.length} 本）</summary>\n\n| Freesound ID | 秒 | sr | 印 |\n|---|---:|---:|---|\n${rows.map(r => `| ${r.id} | ${Number.isFinite(r.seconds) ? r.seconds.toFixed(1) : '—'} | ${r.sr ?? '—'} | ${Array.isArray(r.labels) ? r.labels.join('、') || '—' : '—'} |`).join('\n')}\n\n</details>\n`;
+  s += `- まだ本体の検出器にも YAMNet にも通していない（次の歩: features-check.mjs・yamnet-check.mjs に ESC-50 とは別の行で）。音声は tests/lab/data/ に置くだけで、リポジトリには入れない\n`;
+  return s;
+}

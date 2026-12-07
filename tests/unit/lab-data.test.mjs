@@ -313,6 +313,10 @@ test('Dog play pant の切り出しの表（2026-11-26）: 種類ごとに 本�
   assert.match(md2, /\| P-03_001000\.wav \| dog\(pp:growl\) \|.*\| −48 dBFS 以下 \| — \|\n/, '拾えていない本は top があっても —');
   // listData は既定では切り出しを含めない（yamnet-check・highlights は従来どおり）
   assert.ok(listData().every(d => d.source !== 'PlayPant'));
+  // 2026-12-08: FSD50K の CC0 の犬（成果物から置く）も既定では含めない。fsd50k: true のときだけ dog(fsd:cc0) の行（この環境に無ければ 0 本）
+  assert.ok(listData({ playpant: true }).every(d => d.source !== 'FSD50K-CC0'));
+  const fsd = listData({ fsd50k: true }).filter(d => d.source === 'FSD50K-CC0');
+  assert.ok(fsd.every(d => d.category === 'dog(fsd:cc0)' && /^\d+$/.test(d.id) && d.file === `${d.id}.wav`));
 });
 
 test('Dog play pant の切り出しを YAMNet に通した表（2026-11-30）: 種類ごとに「犬」の本数（塊そのまま／最低 2 秒）・犬らしさの中央値・上位クラスの最頻、混ざり の 2 行、人の声が落ちる割合。無ければ空', async () => {

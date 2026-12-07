@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FSD50K, fsd50kUrl, pickFsd50kFiles, recordFiles, fmtBytes, pickEvalAudioParts, fsd50kAudioReport, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
+import { FSD50K, fsd50kUrl, pickFsd50kFiles, recordFiles, fmtBytes, pickEvalAudioParts, fsd50kAudioReport, fsd50kKind, fsd50kCc0Report, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
 import { unzip, isJunk } from '../lab/playpant.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -146,4 +146,38 @@ test('fsd50kAudioReport: 落とした分割・区分ごとの本数と長さ・�
   const none = fsd50kAudioReport({ parts: [{ key: 'a.zip', size: 1e9, seconds: null }], entries: 3, kinds: [{ kind: 'CC0', dir: 'cc0', stock: 0, found: 0, extracted: 0, bytes: 0, seconds: 0, wavs: [], errors: [] }], extractSeconds: 0 });
   assert.match(none, /\| CC0 → `cc0\/` \| 0 \| 0 \| 0 \| 0 KB \| — \| — \| — \| 0 \|/);
   assert.match(none, /a\.zip（1\.00 GB）/);
+});
+
+test('fsd50kKind / fsd50kCc0Report（2026-12-08）: 成果物から置いた CC0 の WAV の一覧（本数・長さ・sr、Bark／Growling の印で粗く分けた表）。無ければ「取れていない」', () => {
+  assert.equal(fsd50kKind(['Bark', 'Dog', 'Animal']), '吠え');
+  assert.equal(fsd50kKind(['Growling', 'Dog']), 'うなり');
+  assert.equal(fsd50kKind(['Dog', 'Bark', 'Growling', 'Animal']), '吠え+うなり');
+  assert.equal(fsd50kKind(['Dog', 'Domestic_animals_and_pets', 'Animal']), 'Dog だけ');
+  assert.equal(fsd50kKind(undefined), '（印なし）');
+  const none = fsd50kCc0Report([], { runId: '47684447985' });
+  assert.match(none, /^\*\*FSD50K の CC0 の犬（lab-fsd50k-audio の成果物 fsd50k-cc0、run 47684447985。/);
+  assert.match(none, /- 成果物から WAV が 1 本も取れていない（.*FSD50K_CC0_RUN_ID/);
+  assert.doesNotMatch(none, /\| Freesound ID \|/);
+  const rows = [
+    { id: '10', seconds: 2.5, sr: 44100, labels: ['Bark', 'Dog', 'Animal'] },
+    { id: '20', seconds: 10, sr: 44100, labels: ['Dog', 'Growling', 'Animal'] },
+    { id: '30', seconds: 30, sr: 48000, labels: ['Dog', 'Animal'] },
+    { id: '40', seconds: 4, sr: 44100, labels: ['Bark', 'Growling', 'Dog'] },
+    { id: '50', seconds: 6, sr: 44100 }, // eval.csv に無い ID（印が引けない）
+  ];
+  const md = fsd50kCc0Report(rows);
+  // 5 本、合計 52.5 秒 = 0.9 分、中央値（2.5/4/6/10/30）= 6.0、最短〜最長 2.5〜30.0、sr は多い順
+  assert.match(md, /- WAV \*\*5 本\*\*、長さの合計 \*\*0\.9 分\*\*、1 本 中央値 6\.0 秒（2\.5〜30\.0）、サンプリング周波数 44\.1 kHz 4・48\.0 kHz 1\n/);
+  assert.match(md, /\| 吠え \| 1 \| 0\.0 分 \| 2\.5 秒 \|\n\| 吠え\+うなり \| 1 \| 0\.1 分 \| 4\.0 秒 \|\n\| うなり \| 1 \| 0\.2 分 \| 10\.0 秒 \|\n\| Dog だけ \| 1 \| 0\.5 分 \| 30\.0 秒 \|\n/);
+  assert.match(md, /- 印が引けなかった本 1（eval\.csv に無い ID）/);
+  assert.match(md, /<details><summary>1 本ごと（5 本）<\/summary>/);
+  assert.match(md, /\| 10 \| 2\.5 \| 44100 \| Bark、Dog、Animal \|\n/);
+  assert.match(md, /\| 50 \| 6\.0 \| 44100 \| — \|\n/);
+  assert.match(md, /まだ本体の検出器にも YAMNet にも通していない/);
+  // 印が 1 本も無い（ground truth zip が無い夜）→ 種類の表は出さず、一言だけ
+  const noLabels = fsd50kCc0Report(rows.map(({ labels, ...r }) => r));
+  assert.doesNotMatch(noLabels, /\| 種類（eval\.csv の印） \|/);
+  assert.match(noLabels, /種類（Bark／Growling の印）は ground truth zip（eval\.csv）が無いので出していない/);
+  // 空の labels（印が空）は「Dog だけ」ではなく表に入る本として数える
+  assert.match(fsd50kCc0Report([{ id: '1', seconds: 1, sr: 44100, labels: [] }]), /\| Dog だけ \| 1 \|/);
 });

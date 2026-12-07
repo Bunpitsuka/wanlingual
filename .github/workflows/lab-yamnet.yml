@@ -9,6 +9,11 @@ on:
     paths: ['app/lab/**', 'app/js/dogcheck.js', 'tests/lab/**', '.github/workflows/lab-yamnet.yml']
 permissions:
   contents: read
+  actions: read  # 2026-12-08: 同じリポジトリの成果物 fsd50k-cc0（lab-fsd50k-audio が残した CC0 の犬 86 本）を gh run download で取るため
+env:
+  # 2026-12-08: 成果物 fsd50k-cc0 を残した lab-fsd50k-audio の run。成果物は 90 日で切れる（run 47684447985 は 2027-03-06 まで）ので、
+  # 切れたら lab-fsd50k-audio をもう 1 回手で起こして、ここを新しい run の番号に書き換える（1 か所だけ）
+  FSD50K_CC0_RUN_ID: '47684447985'
 jobs:
   check:
     runs-on: ubuntu-24.04  # ubuntu-latest は 2026-11-12 に 26.04 になり Playwright 1.56 が Chromium を入れられない（日報 2026-11-13）
@@ -38,6 +43,24 @@ jobs:
       # （商用で使える CC0 / CC BY の在庫調べ。datasets.md 次の一手 2）。届かなければ何も出さずに終わる
       - name: FSD50K のメタデータ（犬系クラスのクリップ数をライセンスごとに。音声は落とさない）
         run: node tests/lab/fsd50k-check.mjs
+      # 2026-12-08: 12-07 に手で 1 回起こした lab-fsd50k-audio の成果物 fsd50k-cc0（CC0 の犬 86 本の WAV・67 MB、90 日）を取る。
+      # actions/download-artifact ではなくランナー入りの gh で取る（download-artifact の v7 の有無をこの作業環境から確かめられなかったため。
+      # gh なら action の版に依らない。GH_TOKEN は github.token、permissions に actions: read が要る）。取れない夜は飛ばす（continue-on-error）。
+      # zip の中の並びは upload-artifact の「共通の親からの相対」のはずだが未確認なので、置いた中身を find で一覧にしてから *.wav だけ data/fsd50k/cc0/ に寄せる
+      - name: FSD50K の CC0 の犬（成果物 fsd50k-cc0、run は env.FSD50K_CC0_RUN_ID）を取る。切れていれば飛ばす
+        continue-on-error: true
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          rm -rf tests/lab/data/fsd50k-cc0-artifact
+          gh run download "$FSD50K_CC0_RUN_ID" -n fsd50k-cc0 -D tests/lab/data/fsd50k-cc0-artifact
+          echo "成果物の中身（先頭 20）:"; find tests/lab/data/fsd50k-cc0-artifact -type f | sort | head -20
+          echo "合計: $(find tests/lab/data/fsd50k-cc0-artifact -type f | wc -l) ファイル、うち WAV $(find tests/lab/data/fsd50k-cc0-artifact -name '*.wav' | wc -l) 本"
+          mkdir -p tests/lab/data/fsd50k/cc0 tests/lab/out
+          find tests/lab/data/fsd50k-cc0-artifact -name '*.wav' -exec mv -t tests/lab/data/fsd50k/cc0/ {} +
+          find tests/lab/data/fsd50k-cc0-artifact -name 'fsd50k-cc0.json' -exec cp -t tests/lab/out/ {} +
+          echo "data/fsd50k/cc0/: $(ls tests/lab/data/fsd50k/cc0 | wc -l) 本"
+      - name: FSD50K の CC0 の犬の一覧（本数・長さ・sr・Bark／Growling の印。まだ検出器にも YAMNet にも通さない）
+        run: node tests/lab/fsd50k-cc0-check.mjs
       - name: 本体の吠え検出・ルールに本物の音を通す（Dog play pant の切り出しは種類ごとの表に）
         run: node tests/lab/features-check.mjs
       - name: tfjs の SRI（改ざん検知ハッシュ）が CDN の中身と一致するか

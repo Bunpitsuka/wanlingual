@@ -81,8 +81,10 @@ export function pickEsc50(csvText) {
  * （source 'PlayPant'、category は犬の声なら `dog(pp:growl)` 等、人の声は `human(pp)`、ppType にフォルダ名）。
  * 2026-11-28: clips/clips.json（playpant-check.mjs の索引）があれば、行に ppCalls（注釈の回数）・ppMix（混ざりの中身「うなり+吠え／キャン」）を添える（無ければ付かない）。
  * 既定は false: yamnet-check.mjs（本数で時間が伸びる）と highlights.mjs（ESC-50・CC0 の集計）はいままでどおり。
+ * fsd50k: true なら FSD50K の CC0 の犬（lab-fsd50k-audio の成果物 fsd50k-cc0 を lab-yamnet が data/fsd50k/cc0/<Freesound ID>.wav に置く。2026-12-08）も足す
+ * （source 'FSD50K-CC0'、category 'dog(fsd:cc0)'、id に Freesound ID）。既定は false: ESC-50・CC0 5 本の集計には混ぜない（Dog play pant と同じ別枠）。
  */
-export function listData({ playpant = false } = {}) {
+export function listData({ playpant = false, fsd50k = false } = {}) {
   const out = [];
   const csv = path.join(DATA, 'esc50/esc50.csv');
   if (fs.existsSync(csv)) {
@@ -108,6 +110,12 @@ export function listData({ playpant = false } = {}) {
         if (c) { row.ppCalls = c.calls; if (c.mix) row.ppMix = c.mix; }
         out.push(row);
       }
+    }
+  }
+  const fsd = path.join(DATA, 'fsd50k/cc0');
+  if (fsd50k && fs.existsSync(fsd)) {
+    for (const f of fs.readdirSync(fsd).filter(f => /\.wav$/i.test(f)).sort((a, b) => (parseInt(a) || 0) - (parseInt(b) || 0) || a.localeCompare(b))) {
+      out.push({ file: f, path: path.join(fsd, f), category: 'dog(fsd:cc0)', source: 'FSD50K-CC0', id: f.replace(/\.wav$/i, '') });
     }
   }
   return out;
