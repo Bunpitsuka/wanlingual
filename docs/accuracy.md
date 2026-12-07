@@ -677,6 +677,17 @@ tests/lab と docs だけ。判定・本体（app/）は変えていない。
 - 12-07 の成果物（run 47684447985、2027-03-06 まで）を毎晩の `lab-yamnet` が **`gh run download`**（ランナー入りの gh、`GH_TOKEN` は `github.token`、`permissions: actions: read`）で `data/fsd50k-cc0-artifact/` に落とし、`*.wav` だけ `data/fsd50k/cc0/<Freesound ID>.wav` に寄せる（取れない夜は飛ばす）。run の番号はワークフローの `env.FSD50K_CC0_RUN_ID` の 1 か所（90 日で切れたら `lab-fsd50k-audio` をもう 1 回起こして書き換える）。`actions/download-artifact@v7` にしなかったのは、v7 の有無をこの作業環境から確かめられなかったため（gh なら action の版に依らない）。
 - 新しい `tests/lab/fsd50k-cc0-check.mjs` が **一覧（本数・長さの合計・中央値・sr、eval.csv の Bark／Growling の印で 吠え／吠え+うなり／うなり／Dog だけ の 4 分け）** を Summary に出し、`out/fsd50k-cc0-list.json` に残す（`fsd50k.mjs` の `fsd50kKind`・`fsd50kCc0Report`、純粋関数）。`listData({ fsd50k: true })` が `source 'FSD50K-CC0'`・`category 'dog(fsd:cc0)'` の行を返す（既定は false＝ESC-50・CC0 5 本の集計・要点 3 行は不変。features-check・yamnet-check にはまだ通さない）。
 - 見るところ（次の run）: (1) 成果物の zip の中の並び（`cc0/` 直下か `data/fsd50k/cc0/` か。find の一覧をログに出す）、(2) 86 本が置けたか、(3) 4 分けの本数（12-03 の在庫は Bark 131・Growling 54 が CC0 だが eval 側の内訳は未確認）。
+- **→ 同夜の run 47890732657（成功、18 分 42 秒）で 1 回で通った**: zip の中は `data/fsd50k/cc0/<ID>.wav` 86 本＋ `out/` の JSON 2 つ、**86 本が置けた**。一覧は 86 本・17.7 分・中央値 11.0 秒（0.3〜29.6）・44.1 kHz 86/86（12-07 と一致）。eval.csv の印で:
+
+  | 種類（eval.csv の印） | 本 | 長さの合計 | 1 本の長さ 中央値 |
+  |---|---:|---:|---:|
+  | 吠え（Bark、Growling 無し） | **48** | 9.9 分 | 11.9 秒 |
+  | 吠え+うなり | 11 | 2.0 分 | 8.8 秒 |
+  | うなり（Growling、Bark 無し） | 4 | 1.3 分 | 19.9 秒 |
+  | Dog だけ（Bark も Growling も無し） | 23 | 4.6 分 | 9.5 秒 |
+
+  - 吠え の印がある本は 59（48+11）＝ESC-50 の 40 本より多い「製品に入れてよい吠え」。うなり の印は 15（11+4）で Dog play pant の 20 本（NC）に近い本数が商用可で手に入った。「Dog だけ」23 本は聞かないと分からない（くんくん・遠吠え・息・物音混じり）。
+  - 2 歩目（`features-check.mjs` に `dog(fsd:cc0)` を 4 分けごとの別の行で通す）は来夜。
 - テスト: 単体 **110/110**（+1: `fsd50kKind`・`fsd50kCc0Report`。`listData` の既存 1 本を広げた）、E2E 34/34。
 
 ## 既知の弱点（2026-11-01）
