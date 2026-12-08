@@ -312,10 +312,18 @@ export function fsd50kFeatureReport(fsd, base, { midDb = 4 } = {}) {
   md += rowOf('**全部**', fsd);
   if (escDogs.length) md += rowOf('基準: ESC-50 吠え（NC）', escDogs);
   const missed = fsd.filter(r => r.n === 0);
+  // 2026-12-09 の run: 拾えなかった 11 本のうち 8 本はピークが −27〜−4 dBFS と大きかった。本体 features.js の しきい値 = max(静かな 20% 点 × 4, ピーク × 0.18, 0.004) なので、
+  // ピークが十分でも 0 回になるのは (a) 静かな区間が無く 20% 点 × 4 がピークを超えた（しきい値 ≥ ピーク）か (b) 越えた区間が全部 45 ms 未満。rows[].thr / peak（RMS）で分ける
+  const absDb = Math.round(20 * Math.log10(0.004));
+  const dbOf = v => Number.isFinite(v) && v > 0 ? 20 * Math.log10(v) : null;
+  const whyMissed = r => !Number.isFinite(r.peakDb) ? '不明' : r.peakDb <= absDb ? `${absDb} dBFS 以下（小さい）` : Number.isFinite(r.thr) && Number.isFinite(r.peak) && r.thr >= r.peak ? 'しきい値 ≥ ピーク（静かな区間が無い）' : '45 ms 未満';
   md += `\n- 読み方: (1) 「吠え」の行の f0・長さ・間隔・ルール判定の内訳が ESC-50 の基準の行と同じ帯なら、製品に入れてよい素材でも 11-03 以来の見立て（吠えは 警戒／遊ぼう／うれしい に散り、さみしい・威嚇 はほぼ出ない）が成り立つ。(2) 「うなり」「吠え+うなり」の行で f0 が 100〜200 Hz に寄り 威嚇 が増えていれば、12-05 のピッチ直し（wl-v17）が商用可の素材でも効いている（Dog play pant 12-07: うなり 1 回だけの塊は 威嚇、2 回以上は 警戒）。(3) 「Dog だけ」23 本は中身が分からないので、f0 取れず・lvlDrop が大きい本は くんくん・息の候補。\n`;
-  md += `- 声を拾えなかった本 ${missed.length}${missed.length ? `（${missed.map(r => `${r.id} ${r.fsdKind ?? ''} ピーク ${f1(r.peakDb)} dBFS`).join('、')}）` : ''}。本体の検出器は フレーム RMS > しきい値（絶対しきい値 0.004 ≒ −48 dBFS）の区間を声にし、45 ms 未満は捨てる。\n`;
-  const perFile = fsd.map(r => { const cl = (r.clusterDrops ?? []).filter(c => c.n > 0); return `| ${r.id} | ${r.fsdKind ?? '—'} | ${(r.seconds ?? 0).toFixed(1)} | ${r.n} | ${cl.length} | ${fi(q(cl.map(c => c.f0).filter(v => v > 0), 0.5))} | ${fi(q(cl.map(c => c.dur * 1000), 0.5))} | ${fi(q(cl.map(c => c.cent).filter(v => v > 0), 0.5))} | ${f1(q(cl.filter(c => c.n >= 2).map(c => c.lvlDrop).filter(Number.isFinite), 0.5))} | ${Number.isFinite(r.peakDb) ? f1(r.peakDb) : '—'} | ${topNote(cl)} |`; }).join('\n');
-  md += `\n<details><summary>1 本ごと（${fsd.length} 本。f0・長さ・cent・lvlDrop は塊の中央値）</summary>\n\n| Freesound ID | 種類 | 秒 | 回数（全体） | 塊 | f0 | 長さ ms | cent | lvlDrop | ピーク dBFS | ルール判定 1 位（塊） |\n|---|---|---|---|---|---|---|---|---|---|---|\n${perFile}\n\n</details>\n`;
+  md += `- 声を拾えなかった本 ${missed.length}${missed.length ? `（${missed.map(r => `${r.id} ${r.fsdKind ?? ''} ピーク ${f1(r.peakDb)}／しきい値 ${f1(dbOf(r.thr))} dBFS＝${whyMissed(r)}`).join('、')}）` : ''}。本体の検出器は フレーム RMS > しきい値（max(静かな 20% 点 × 4, ピーク × 0.18, 0.004 ≒ −48 dBFS)）の区間を声にし、45 ms 未満は捨てる。ピークが大きいのに 0 回なら、静かな区間が無くて しきい値 がピークを超えた（ずっと鳴いている・うるさい録音）か、越えた区間が 45 ms 未満。\n`;
+  // 回数（全体）> 0 なのに塊で掛け直すと 0 になる本（塊の中に静かな区間が無いと、塊の中の 20% 点 × 4 がピークを超える疑い。本体 mic.js も塊に analyzeSamples() を掛けるので同じことが起こり得る）
+  const lostInCluster = fsd.filter(r => r.n > 0 && !(r.clusterDrops ?? []).some(c => c.n > 0));
+  if (lostInCluster.length) md += `- ファイル全体では拾えたのに、塊で掛け直すと 0 回になった本 ${lostInCluster.length}（${lostInCluster.map(r => `${r.id} ${r.fsdKind ?? ''} 回数 ${r.n}・塊 ${(r.clusterDrops ?? []).length}`).join('、')}）。本体 mic.js も塊に \`analyzeSamples()\` を掛けるので、塊の中に静かな区間が無い（声が塊いっぱいに続く）と同じことが起こり得る。\n`;
+  const perFile = fsd.map(r => { const cl = (r.clusterDrops ?? []).filter(c => c.n > 0); return `| ${r.id} | ${r.fsdKind ?? '—'} | ${(r.seconds ?? 0).toFixed(1)} | ${r.n} | ${cl.length} | ${fi(q(cl.map(c => c.f0).filter(v => v > 0), 0.5))} | ${fi(q(cl.map(c => c.dur * 1000), 0.5))} | ${fi(q(cl.map(c => c.cent).filter(v => v > 0), 0.5))} | ${f1(q(cl.filter(c => c.n >= 2).map(c => c.lvlDrop).filter(Number.isFinite), 0.5))} | ${Number.isFinite(r.peakDb) ? f1(r.peakDb) : '—'} | ${f1(dbOf(r.thr))} | ${r.n === 0 ? whyMissed(r) : ''} | ${topNote(cl)} |`; }).join('\n');
+  md += `\n<details><summary>1 本ごと（${fsd.length} 本。f0・長さ・cent・lvlDrop は塊の中央値）</summary>\n\n| Freesound ID | 種類 | 秒 | 回数（全体） | 塊 | f0 | 長さ ms | cent | lvlDrop | ピーク dBFS | しきい値 dBFS | 拾えなかった理由 | ルール判定 1 位（塊） |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n${perFile}\n\n</details>\n`;
   md += `- YAMNet の犬らしさ（しきい値 0.3 で何本残るか）は次の歩（yamnet-check.mjs、86 本 × 最低 2 秒）。音声は tests/lab/data/ に置くだけで、リポジトリには入れない\n`;
   return md + '\n';
 }

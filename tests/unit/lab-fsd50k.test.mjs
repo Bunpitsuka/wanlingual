@@ -189,6 +189,9 @@ test('fsd50kFeatureReport（2026-12-09）: CC0 の犬を塊ごとに種類別の
     { id: '10', fsdKind: '吠え', seconds: 5, n: 6, peakDb: -8, clusterDrops: [c(3), c(3, { top: 'play' })] },
     { id: '20', fsdKind: 'うなり', seconds: 20, n: 1, peakDb: -20, clusterDrops: [c(1, { f0: 130, top: 'threat', gap: null })] },
     { id: '30', fsdKind: 'Dog だけ', seconds: 0.3, n: 0, peakDb: -50, clusterDrops: [] },
+    { id: '35', fsdKind: 'Dog だけ', seconds: 20, n: 0, peakDb: -10, peak: 0.316, thr: 0.4, clusterDrops: [] }, // ピークは大きいのに しきい値 ≥ ピーク（静かな区間が無い）
+    { id: '36', fsdKind: 'Dog だけ', seconds: 20, n: 0, peakDb: -10, peak: 0.316, thr: 0.06, clusterDrops: [] }, // しきい値はピークの下 → 45 ms 未満
+    { id: '37', fsdKind: 'Dog だけ', seconds: 20, n: 3, peakDb: -10, peak: 0.316, thr: 0.06, clusterDrops: [{ n: 0, lvlDrop: 0 }] }, // 全体では 3 回、塊で掛け直すと 0
     { id: '40', seconds: 3, n: 2, peakDb: -15, clusterDrops: [c(2, { f0: 0, lvlDrop: 6 })] }, // 印が引けなかった本（fsdKind 無し）
   ];
   const base = [
@@ -197,7 +200,7 @@ test('fsd50kFeatureReport（2026-12-09）: CC0 の犬を塊ごとに種類別の
     { source: 'CC0', category: 'dog(cc0)', n: 2, peakDb: -7, clusterDrops: [c(2, { top: 'lonely' })] },
   ];
   const md = fsd50kFeatureReport(fsd, base);
-  assert.match(md, /^### FSD50K の CC0 の犬 4 本を本体の検出器に通した結果/);
+  assert.match(md, /^### FSD50K の CC0 の犬 7 本を本体の検出器に通した結果/);
   assert.match(md, /ファイルは 0\.3〜20\.0 秒とばらばら/);
   assert.match(md, /基準の行は ESC-50 の吠え 1 本/);
   // 種類の並びは FSD50K_KINDS の順、ある種類だけ（吠え+うなり は無いので行も無い）
@@ -207,19 +210,24 @@ test('fsd50kFeatureReport（2026-12-09）: CC0 の犬を塊ごとに種類別の
   assert.match(md, /\| dog\(fsd:cc0\) 吠え \| 1 \| 1 \| 2 \| 2 \| 3 \| 150 \| 400 \| 500 \| 0% \| 1500 \| 0\.5 \| 0% \| -8\.0 \| 警戒 1・遊ぼう 1 \| 0\/2 \|\n/);
   // うなり: 1 回だけの塊 → 2 回以上 0、間隔・lvlDrop は —、威嚇 1/1
   assert.match(md, /\| dog\(fsd:cc0\) うなり \| 1 \| 1 \| 1 \| 0 \| 1 \| 150 \| — \| 130 \| 0% \| 1500 \| — \| — \| -20\.0 \| 威嚇 1 \| 1\/1 \|\n/);
-  // Dog だけ: 拾えず → 塊 0、全部 —
-  assert.match(md, /\| dog\(fsd:cc0\) Dog だけ \| 1 \| 0 \| 0 \| 0 \| — \| — \| — \| — \| — \| — \| — \| — \| -50\.0 \| — \| — \|\n/);
+  // Dog だけ: 4 本のうち拾えた 1（37）も塊では 0 → 塊 0、ピーク中央値は −50/−10/−10/−10 の上側 −10
+  assert.match(md, /\| dog\(fsd:cc0\) Dog だけ \| 4 \| 1 \| 0 \| 0 \| — \| — \| — \| — \| — \| — \| — \| — \| -10\.0 \| — \| — \|\n/);
   // 印なし: f0 0 の塊 → f0 —・取れず 100%、lvlDrop 6 → >4 dB 100%
   assert.match(md, /\| dog\(fsd:cc0\) （印なし） \| 1 \| 1 \| 1 \| 1 \| 2 \| 150 \| 400 \| — \| 100% \| 1500 \| 6\.0 \| 100% \| -15\.0 \| 警戒 1 \| 0\/1 \|\n/);
-  // 全部: 4 本・拾えた 3・塊 4・2 回以上 3・威嚇 1/4
-  assert.match(md, /\| \*\*全部\*\* \| 4 \| 3 \| 4 \| 3 \| .* \| 警戒 2・遊ぼう 1・威嚇 1 \| 1\/4 \|\n/);
+  // 全部: 7 本・拾えた 4・塊 4・2 回以上 3・威嚇 1/4
+  assert.match(md, /\| \*\*全部\*\* \| 7 \| 4 \| 4 \| 3 \| .* \| 警戒 2・遊ぼう 1・威嚇 1 \| 1\/4 \|\n/);
   // 基準は ESC-50 の dog だけ（cat・CC0 の さみしい は入らない）: 塊 2、lvlDrop 中央値 5.0（0.5, 5 の 2 つなら他の表と同じ floor(0.5·n) で上側）、>4 dB 50%
   assert.match(md, /\| 基準: ESC-50 吠え（NC） \| 1 \| 1 \| 2 \| 2 \| 2 \| 150 \| 400 \| 500 \| 0% \| 1500 \| 5\.0 \| 50% \| -7\.0 \| 警戒 2 \| 0\/2 \|\n/);
   assert.doesNotMatch(md, /\| 基準: ESC-50 吠え（NC） \|[^\n]*さみしい/);
-  assert.match(md, /- 声を拾えなかった本 1（30 Dog だけ ピーク -50\.0 dBFS）/);
-  assert.match(md, /<details><summary>1 本ごと（4 本。/);
-  assert.match(md, /\| 20 \| うなり \| 20\.0 \| 1 \| 1 \| 130 \| 150 \| 1500 \| — \| -20\.0 \| 威嚇 1 \|\n/);
-  assert.match(md, /\| 40 \| — \| 3\.0 \| 2 \| 1 \| — \| 150 \| 1500 \| 6\.0 \| -15\.0 \| 警戒 1 \|\n/);
+  // 拾えなかった理由: −48 以下（小さい）／しきい値 ≥ ピーク／45 ms 未満。しきい値 0.4 → −8.0 dBFS、0.06 → −24.4 dBFS
+  assert.match(md, /- 声を拾えなかった本 3（30 Dog だけ ピーク -50\.0／しきい値 — dBFS＝-48 dBFS 以下（小さい）、35 Dog だけ ピーク -10\.0／しきい値 -8\.0 dBFS＝しきい値 ≥ ピーク（静かな区間が無い）、36 Dog だけ ピーク -10\.0／しきい値 -24\.4 dBFS＝45 ms 未満）/);
+  assert.match(md, /- ファイル全体では拾えたのに、塊で掛け直すと 0 回になった本 1（37 Dog だけ 回数 3・塊 1）/);
+  assert.match(md, /<details><summary>1 本ごと（7 本。/);
+  assert.match(md, /\| 35 \| Dog だけ \| 20\.0 \| 0 \| 0 \| — \| — \| — \| — \| -10\.0 \| -8\.0 \| しきい値 ≥ ピーク（静かな区間が無い） \| — \|\n/);
+  assert.match(md, /\| 20 \| うなり \| 20\.0 \| 1 \| 1 \| 130 \| 150 \| 1500 \| — \| -20\.0 \| — \|  \| 威嚇 1 \|\n/);
+  assert.match(md, /\| 40 \| — \| 3\.0 \| 2 \| 1 \| — \| 150 \| 1500 \| 6\.0 \| -15\.0 \| — \|  \| 警戒 1 \|\n/);
+  // 塊で 0 になった本が無ければその行は出ない
+  assert.doesNotMatch(fsd50kFeatureReport(fsd.filter(r => r.id !== '37'), base), /塊で掛け直すと 0 回になった本/);
   // 基準の行が無い（ESC-50 が落とせなかった夜）でも表は出る
   assert.doesNotMatch(fsd50kFeatureReport(fsd, []), /基準: ESC-50/);
 });
