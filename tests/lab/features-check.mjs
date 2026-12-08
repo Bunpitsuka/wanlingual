@@ -17,11 +17,13 @@ import { eventDistReport, eventToneReport, mfccReport, lvlDropReport, playpantFe
 import { clustersFromEvents, resampleTo16k, YAMNET_SR } from '../../app/lab/yamnet.js';
 import { mfccOfEvents } from '../../tools/mfcc-bench.mjs';
 import { toneOfEvents, growlReport } from './growl.mjs';
+import { fsd50kKind, fsd50kFeatureReport } from './fsd50k.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 2026-11-26: Dog play pant の切り出し（playpant-check.mjs が置く）は別に数えて別の表に出す（ESC-50・CC0 の集計・要点 3 行・features-result.json は変えない）
-const all = listData({ playpant: true });
-const data = all.filter(d => d.source !== 'PlayPant'), ppData = all.filter(d => d.source === 'PlayPant');
+// 2026-12-09: FSD50K の CC0 の犬 86 本（成果物 fsd50k-cc0 から置いたもの）も別に数えて別の表に出す（2 歩目。ESC-50・CC0 の集計・要点 3 行・features-result.json は変えない）
+const all = listData({ playpant: true, fsd50k: true });
+const data = all.filter(d => d.source !== 'PlayPant' && d.source !== 'FSD50K-CC0'), ppData = all.filter(d => d.source === 'PlayPant'), fsdData = all.filter(d => d.source === 'FSD50K-CC0');
 if (!data.length) { console.log('データ無し。先に node tests/lab/fetch-data.mjs'); process.exit(0); }
 
 const analyze = d => {
@@ -38,9 +40,11 @@ const analyze = d => {
   const mfcc = { ...MFCC, frames: m.frames, mean: Array.from(m.mean, v => +v.toFixed(2)), sd: Array.from(m.sd, v => +v.toFixed(2)) };
   // 塊ごとの lvlDrop（plan #13b の材料、2026-11-16）: 本体 mic.js と同じ区切り（0.7 秒あいたら切る、前 0.25 秒・後 0.12 秒）の塊を
   // 切り出して、本体と同じ analyzeSamples() を掛け直す（しきい値は塊の中で決まるので、ファイル全体の events を分けるより本体に近い）
+  // 2026-12-09: 塊ごとの 長さ・間隔・f0・cent と本体 rules() の 1 位も持つ（FSD50K の 0.3〜30 秒のファイルは塊の数字で見るため。既存の表は lvlDrop しか読まないので不変）
   const clusterDrops = clustersFromEvents(a.events, x.length / sr).map(c => {
     const ca = analyzeSamples(x.subarray(Math.round(c.start * sr), Math.round(c.end * sr)), sr);
-    return { start: +c.start.toFixed(3), end: +c.end.toFixed(3), n: ca.feats.n, lvlDrop: +ca.feats.lvlDrop.toFixed(2) };
+    const cf = ca.feats, cr = cf.n ? rules(cf) : null;
+    return { start: +c.start.toFixed(3), end: +c.end.toFixed(3), n: cf.n, lvlDrop: +cf.lvlDrop.toFixed(2), dur: +cf.dur.toFixed(3), gap: cf.n >= 2 ? +cf.gap.toFixed(3) : null, f0: Math.round(cf.f0), cent: Math.round(cf.cent), top: cr ? top(cr).k : null, topP: cr ? +Math.max(...Object.values(cr)).toFixed(2) : null };
   });
   // peakDb（2026-11-27）: フレーム RMS のピークを dBFS で。本体の絶対しきい値 0.004 ≒ −48 dBFS の下なら検出器は何も拾えない（くんくん 1/7 の理由を見る列）
   const peakDb = a.peak > 0 ? +(20 * Math.log10(a.peak)).toFixed(1) : -120;
@@ -50,6 +54,9 @@ const analyze = d => {
 };
 const rows = data.map(analyze);
 const ppRows = ppData.map(analyze);
+// FSD50K の種類（吠え／吠え+うなり／うなり／Dog だけ）は fsd50k-cc0-check.mjs が out/fsd50k-cc0-list.json に残した eval.csv の印から（無ければ（印なし））
+const fsdLabels = (() => { try { return new Map(JSON.parse(fs.readFileSync(path.join(here, 'out/fsd50k-cc0-list.json'), 'utf8')).rows.map(r => [String(r.id), r.labels])); } catch { return new Map(); } })();
+const fsdRows = fsdData.map(d => { const r = analyze(d); r.fsdKind = fsd50kKind(fsdLabels.get(String(d.id))); return r; });
 
 const pct = (a, b) => b ? `${a}/${b}（${Math.round(a / b * 100)}%）` : '—';
 const q = (arr, p) => { if (!arr.length) return 0; const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
@@ -75,8 +82,10 @@ md += mfccReport(rows); // MFCC c1〜c12 の平均が くんくん／うなり �
 md += lvlDropReport(rows); // 塊ごとの lvlDrop が くんくん／うなり で吠えより大きいか（#13b。`uneven` の境目 1.5→5.5 dB をこの数字で決める）
 md += playpantFeatureReport(ppRows, rows); // Dog play pant の切り出し（種類ごと 20 本まで、複数頭）の lvlDrop・MFCC（2026-11-26。無ければ空）
 md += growlReport(ppRows, rows).md; // うなり を拾う数字（ピッチの直し案の貼り付き・取れない、acPeak、cent）を種類ごとに（2026-12-04。基準 ESC-50・参考 CC0 の行つき）
+md += fsd50kFeatureReport(fsdRows, rows); // FSD50K の CC0 の犬 86 本（商用可）を塊ごとに。種類は eval.csv の印、基準 ESC-50 の行つき（2026-12-09。無ければ空）
 console.log(md);
 fs.mkdirSync(path.join(here, 'out'), { recursive: true });
 fs.writeFileSync(path.join(here, 'out/features-result.json'), JSON.stringify({ at: new Date().toISOString(), rows }, null, 1));
 if (ppRows.length) fs.writeFileSync(path.join(here, 'out/playpant-features.json'), JSON.stringify({ at: new Date().toISOString(), rows: ppRows }, null, 1));
+if (fsdRows.length) fs.writeFileSync(path.join(here, 'out/fsd50k-features.json'), JSON.stringify({ at: new Date().toISOString(), rows: fsdRows }, null, 1));
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');

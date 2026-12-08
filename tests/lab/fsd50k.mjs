@@ -4,6 +4,7 @@
 // ライセンスはクリップ単位（Freesound の投稿者が選ぶ: CC0 / CC BY / CC BY-NC / Sampling+）で、metadata zip の *clips_info*.json に URL で入っている。
 // 本物のファイルの形は確かめていない（この作業環境から Zenodo に届かない）ので、列やキーは名前で探し、見つからなければ Summary に見出しを出して次の夜に直す。
 import { playpantUrl } from './playpant.mjs';
+import { CAT } from '../../app/js/classify.js'; // 2026-12-09: fsd50kFeatureReport の「ルール判定 1 位」の気持ちの名前
 
 export const FSD50K = {
   record: 4060432,
@@ -270,4 +271,51 @@ export function fsd50kCc0Report(rows, { runId = null } = {}) {
   s += `\n<details><summary>1 本ごと（${rows.length} 本）</summary>\n\n| Freesound ID | 秒 | sr | 印 |\n|---|---:|---:|---|\n${rows.map(r => `| ${r.id} | ${Number.isFinite(r.seconds) ? r.seconds.toFixed(1) : '—'} | ${r.sr ?? '—'} | ${Array.isArray(r.labels) ? r.labels.join('、') || '—' : '—'} |`).join('\n')}\n\n</details>\n`;
   s += `- まだ本体の検出器にも YAMNet にも通していない（次の歩: features-check.mjs・yamnet-check.mjs に ESC-50 とは別の行で）。音声は tests/lab/data/ に置くだけで、リポジトリには入れない\n`;
   return s;
+}
+
+/** 種類の並び（fsd50kKind の戻り値。'（印なし）' は eval.csv に無かった本） */
+export const FSD50K_KINDS = ['吠え', '吠え+うなり', 'うなり', 'Dog だけ', '（印なし）'];
+
+/**
+ * FSD50K の CC0 の犬を本体の検出器に通した結果 → Markdown（2 歩目、2026-12-09。features-check.mjs が呼ぶ）。
+ * fsd = features-check.mjs の analyze() の行（{ id, fsdKind, seconds, n, peakDb, clusterDrops: [{ n, lvlDrop, dur, gap, f0, cent, top, topP }] }）。
+ * base = ESC-50・CC0 5 本の行（基準の行は ESC-50 の吠え 40 本を同じ塊の手順で）。
+ * FSD50K のファイルは 0.3〜30 秒とばらばら（Freesound の投稿）なので、ESC-50 の「5 秒のファイル全体」の数字とは混ぜず、
+ * **本体 mic.js と同じ区切りの塊**ごとに掛け直した数字（clusterDrops）で種類ごとに見る。fsd が空なら ''。
+ */
+export function fsd50kFeatureReport(fsd, base, { midDb = 4 } = {}) {
+  if (!fsd?.length) return '';
+  const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  const f1 = v => v == null ? '—' : v.toFixed(1), fi = v => v == null ? '—' : String(Math.round(v));
+  const share = (arr, pred) => arr.length ? `${Math.round(arr.filter(pred).length / arr.length * 100)}%` : '—';
+  const label = k => CAT[k]?.label ?? k;
+  const clustersOf = list => list.flatMap(r => (r.clusterDrops ?? []).filter(c => c.n > 0));
+  const topNote = cl => {
+    const det = cl.filter(c => typeof c.top === 'string');
+    if (!det.length) return '—';
+    const cnt = {}; for (const c of det) cnt[c.top] = (cnt[c.top] || 0) + 1;
+    return Object.entries(cnt).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, v]) => `${label(k)} ${v}`).join('・');
+  };
+  const threat = cl => { const det = cl.filter(c => typeof c.top === 'string'); return det.length ? `${det.filter(c => c.top === 'threat').length}/${det.length}` : '—'; };
+  const rowOf = (name, list) => {
+    const det = list.filter(r => r.n > 0), cl = clustersOf(list), multi = cl.filter(c => c.n >= 2);
+    const d = multi.map(c => c.lvlDrop).filter(Number.isFinite), f0s = cl.map(c => c.f0).filter(v => v > 0), peaks = list.map(r => r.peakDb).filter(Number.isFinite);
+    const gaps = multi.map(c => c.gap).filter(Number.isFinite);
+    return `| ${name} | ${list.length} | ${det.length} | ${cl.length} | ${multi.length} | ${fi(q(cl.map(c => c.n), 0.5))} | ${fi(q(cl.map(c => c.dur * 1000).filter(Number.isFinite), 0.5))} | ${fi(q(gaps.map(g => g * 1000), 0.5))} | ${fi(q(f0s, 0.5))} | ${cl.length ? share(cl, c => !(c.f0 > 0)) : '—'} | ${fi(q(cl.map(c => c.cent).filter(v => v > 0), 0.5))} | ${f1(q(d, 0.5))} | ${share(d, v => v > midDb)} | ${f1(q(peaks, 0.5))} | ${topNote(cl)} | ${threat(cl)} |\n`;
+  };
+  const kinds = FSD50K_KINDS.filter(k => fsd.some(r => (r.fsdKind ?? '（印なし）') === k));
+  const escDogs = base.filter(r => r.source === 'ESC-50' && r.category === 'dog');
+  let md = `### FSD50K の CC0 の犬 ${fsd.length} 本を本体の検出器に通した結果（商用可の素材。ESC-50 とは別の行。2026-12-09）\n\n`;
+  md += `ファイルは ${f1(Math.min(...fsd.map(r => r.seconds)))}〜${f1(Math.max(...fsd.map(r => r.seconds)))} 秒とばらばら（Freesound の投稿）なので、ファイル全体ではなく **本体 mic.js と同じ区切り（0.7 秒あいたら切る）の塊**ごとに本体と同じ \`analyzeSamples()\` と \`rules()\` を掛け直した数字。種類は eval.csv の Bark／Growling の印（1 本に複数付く。「Dog だけ」は聞かないと分からない）。基準の行は ESC-50 の吠え ${escDogs.length} 本（NC、検証専用）を同じ塊の手順で。lvlDrop・間隔は 2 回以上鳴いた塊だけ。正解ラベルは無いので「ルール判定 1 位」の当たり外れは言えない。\n\n`;
+  md += `| 種類 | 本 | 声を拾えた本 | 塊 | 2 回以上の塊 | 1 塊の回数 | 1 回の長さ ms | 間隔 ms | f0 Hz | f0 取れず | cent Hz | lvlDrop 中央値 dB | >${midDb} dB | ピーク dBFS | ルール判定 1 位（塊） | 威嚇 が 1 位の塊 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n`;
+  for (const k of kinds) md += rowOf(`dog(fsd:cc0) ${k}`, fsd.filter(r => (r.fsdKind ?? '（印なし）') === k));
+  md += rowOf('**全部**', fsd);
+  if (escDogs.length) md += rowOf('基準: ESC-50 吠え（NC）', escDogs);
+  const missed = fsd.filter(r => r.n === 0);
+  md += `\n- 読み方: (1) 「吠え」の行の f0・長さ・間隔・ルール判定の内訳が ESC-50 の基準の行と同じ帯なら、製品に入れてよい素材でも 11-03 以来の見立て（吠えは 警戒／遊ぼう／うれしい に散り、さみしい・威嚇 はほぼ出ない）が成り立つ。(2) 「うなり」「吠え+うなり」の行で f0 が 100〜200 Hz に寄り 威嚇 が増えていれば、12-05 のピッチ直し（wl-v17）が商用可の素材でも効いている（Dog play pant 12-07: うなり 1 回だけの塊は 威嚇、2 回以上は 警戒）。(3) 「Dog だけ」23 本は中身が分からないので、f0 取れず・lvlDrop が大きい本は くんくん・息の候補。\n`;
+  md += `- 声を拾えなかった本 ${missed.length}${missed.length ? `（${missed.map(r => `${r.id} ${r.fsdKind ?? ''} ピーク ${f1(r.peakDb)} dBFS`).join('、')}）` : ''}。本体の検出器は フレーム RMS > しきい値（絶対しきい値 0.004 ≒ −48 dBFS）の区間を声にし、45 ms 未満は捨てる。\n`;
+  const perFile = fsd.map(r => { const cl = (r.clusterDrops ?? []).filter(c => c.n > 0); return `| ${r.id} | ${r.fsdKind ?? '—'} | ${(r.seconds ?? 0).toFixed(1)} | ${r.n} | ${cl.length} | ${fi(q(cl.map(c => c.f0).filter(v => v > 0), 0.5))} | ${fi(q(cl.map(c => c.dur * 1000), 0.5))} | ${fi(q(cl.map(c => c.cent).filter(v => v > 0), 0.5))} | ${f1(q(cl.filter(c => c.n >= 2).map(c => c.lvlDrop).filter(Number.isFinite), 0.5))} | ${Number.isFinite(r.peakDb) ? f1(r.peakDb) : '—'} | ${topNote(cl)} |`; }).join('\n');
+  md += `\n<details><summary>1 本ごと（${fsd.length} 本。f0・長さ・cent・lvlDrop は塊の中央値）</summary>\n\n| Freesound ID | 種類 | 秒 | 回数（全体） | 塊 | f0 | 長さ ms | cent | lvlDrop | ピーク dBFS | ルール判定 1 位（塊） |\n|---|---|---|---|---|---|---|---|---|---|---|\n${perFile}\n\n</details>\n`;
+  md += `- YAMNet の犬らしさ（しきい値 0.3 で何本残るか）は次の歩（yamnet-check.mjs、86 本 × 最低 2 秒）。音声は tests/lab/data/ に置くだけで、リポジトリには入れない\n`;
+  return md + '\n';
 }
