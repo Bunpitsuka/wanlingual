@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FSD50K, fsd50kUrl, pickFsd50kFiles, recordFiles, fmtBytes, pickEvalAudioParts, fsd50kAudioReport, fsd50kKind, fsd50kCc0Report, fsd50kFeatureReport, FSD50K_KINDS, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
+import { FSD50K, fsd50kUrl, pickFsd50kFiles, recordFiles, fmtBytes, pickEvalAudioParts, fsd50kAudioReport, fsd50kKind, fsd50kCc0Report, fsd50kFeatureReport, FSD50K_KINDS, peakTimeOf, pickFsd50kSegments, fsd50kYamnetReport, parseCsv, parseVocabulary, parseGroundTruth, licenseKind, LICENSE_KINDS, COMMERCIAL_OK, dogClasses, clipLicenses, countDogClips, fsd50kReport } from '../lab/fsd50k.mjs';
 import { unzip, isJunk } from '../lab/playpant.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -230,4 +230,56 @@ test('fsd50kFeatureReport（2026-12-09）: CC0 の犬を塊ごとに種類別の
   assert.doesNotMatch(fsd50kFeatureReport(fsd.filter(r => r.id !== '37'), base), /塊で掛け直すと 0 回になった本/);
   // 基準の行が無い（ESC-50 が落とせなかった夜）でも表は出る
   assert.doesNotMatch(fsd50kFeatureReport(fsd, []), /基準: ESC-50/);
+});
+
+// 3 歩目（2026-12-10）: YAMNet に通す区間の選び方と、種類ごとの犬らしさの表
+test('pickFsd50kSegments: 塊は maxClusters まで、塊が無い本はピーク周りの minSec 秒を 1 つ、peakTimeOf はいちばん大きいフレームの時刻', () => {
+  const cl = [{ start: 0.5, end: 2.5, n: 3 }, { start: 4, end: 6, n: 1 }, { start: 8, end: 10, n: 2 }];
+  assert.deepEqual(pickFsd50kSegments(cl, 12), [{ start: 0.5, end: 2.5, n: 3, how: '塊' }, { start: 4, end: 6, n: 1, how: '塊' }]);
+  assert.equal(pickFsd50kSegments(cl, 12, { maxClusters: 0 }).length, 3); // 0 = 全部
+  assert.equal(pickFsd50kSegments(cl, 12, { maxClusters: 1 }).length, 1);
+  // 塊なし: ピーク 5.0 秒 → 5.12 で終わる 2 秒（前を足す）
+  assert.deepEqual(pickFsd50kSegments([], 12, { peakSec: 5 }), [{ start: 3.12, end: 5.12, n: 0, how: 'ピーク周り' }]);
+  // ピークが先頭近く → 0 から 2 秒（後ろへ足す）。ファイルが 2 秒より短ければ全体
+  assert.deepEqual(pickFsd50kSegments([], 12, { peakSec: 0.3 }), [{ start: 0, end: 2, n: 0, how: 'ピーク周り' }]);
+  assert.deepEqual(pickFsd50kSegments(undefined, 1.2, { peakSec: 0.9 }), [{ start: 0, end: 1.2, n: 0, how: 'ピーク周り' }]);
+  assert.deepEqual(pickFsd50kSegments([], 0), []);
+  // peakTimeOf: 16 kHz の 3 秒、2.0 秒のところだけ大きい
+  const sr = 16000, x = new Float32Array(sr * 3);
+  for (let i = 0; i < 800; i++) x[sr * 2 + i] = 0.5;
+  const t = peakTimeOf(x, sr);
+  assert.ok(Math.abs(t - 2.03) < 0.05, `peak ${t}`);
+  assert.equal(peakTimeOf(new Float32Array(sr), sr), 1024 / 2 / sr); // 全部 0 なら最初のフレーム
+});
+
+test('fsd50kYamnetReport: 種類ごとの行（塊／ピーク周り の「犬」・本・中央値・最頻）と 1 本ごとの表', () => {
+  const seg = (dog, how = '塊', top = 'Dog', o = {}) => ({ start: 0, end: 2, n: how === '塊' ? 2 : 0, how, seconds: 2, dog, dogSum: dog, top: [top, 'Animal'], ms: 900, ...o });
+  const rows = [
+    { id: '10', fsdKind: '吠え', seconds: 5, segs: [seg(0.9), seg(0.8, '塊', 'Bark', { ms: 700 })] },
+    { id: '11', fsdKind: '吠え', seconds: 9, segs: [seg(0.1, 'ピーク周り', 'Speech')] },  // 拾えなかった本。YAMNet も落とす
+    { id: '20', fsdKind: 'うなり', seconds: 20, segs: [seg(0.2), seg(0.4)] },             // 1 区間は落ちるが本としては「犬」
+    { id: '30', fsdKind: 'Dog だけ', seconds: 3, segs: [] },                               // 区間なし（読めなかった等）
+    { id: '40', seconds: 3, segs: [seg(0.5, 'ピーク周り')] },                             // 印なし
+  ];
+  const md = fsd50kYamnetReport(rows);
+  assert.match(md, /^### FSD50K の CC0 の犬 5 本を YAMNet に通した結果/);
+  assert.match(md, /1 本 2 塊まで通した/);
+  assert.match(fsd50kYamnetReport(rows, { maxClusters: 0 }), /1 本 全部通した/);
+  // 吠え: 2 本、塊 2＋ピーク周り 1、全区間 2/3、塊 2/2、ピーク周り 0/1、本 1/2、中央値 0.8（0.1, 0.8, 0.9 の floor(1.5)=1 番目）、最頻 Bark 1・Dog 1（同数は名前順）、ms 中央値 900
+  assert.match(md, /\| dog\(fsd:cc0\) 吠え \| 2 \| 2＋1 \| 2\/3（67%） \| 2\/2（100%） \| 0\/1（0%） \| 1\/2（50%） \| 80% \| Bark 1・Dog 1 \| 900 \|\n/);
+  // うなり: 塊 2、犬 1/2、本 1/1（1 区間でも犬）、ピーク周り は —
+  assert.match(md, /\| dog\(fsd:cc0\) うなり \| 1 \| 2＋0 \| 1\/2（50%） \| 1\/2（50%） \| — \| 1\/1（100%） \| 40% \| Dog 2 \| 900 \|\n/);
+  // Dog だけ: 区間なし → 全部 —
+  assert.match(md, /\| dog\(fsd:cc0\) Dog だけ \| 1 \| 0＋0 \| — \| — \| — \| — \| — \| — \| — \|\n/);
+  // 印なし: ピーク周り 1、犬 1/1
+  assert.match(md, /\| dog\(fsd:cc0\) （印なし） \| 1 \| 0＋1 \| 1\/1（100%） \| — \| 1\/1（100%） \| 1\/1（100%） \| 50% \| Dog 1 \| 900 \|\n/);
+  // 全部: 5 本、塊 4＋ピーク周り 2、犬 4/6、本 3/4（区間のある本 4 のうち）
+  assert.match(md, /\| \*\*全部\*\* \| 5 \| 4＋2 \| 4\/6（67%） \| 3\/4（75%） \| 1\/2（50%） \| 3\/4（75%） \| /);
+  assert.match(md, /今回: 全区間 6 のうち「犬」4（67%）/);
+  // 1 本ごと
+  assert.match(md, /\| 10 \| 吠え \| 5\.0 \| 塊 0\.0–2\.0s 90%／塊 0\.0–2\.0s 80% \| Dog／Bark \|\n/);
+  assert.match(md, /\| 11 \| 吠え \| 9\.0 \| ピ 0\.0–2\.0s 10% \| Speech \|\n/);
+  assert.match(md, /\| 30 \| Dog だけ \| 3\.0 \| — \| — \|\n/);
+  assert.match(md, /\| 40 \| — \| 3\.0 \| ピ 0\.0–2\.0s 50% \| Dog \|\n/);
+  assert.equal(fsd50kYamnetReport([]), '');
 });

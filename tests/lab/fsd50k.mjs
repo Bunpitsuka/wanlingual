@@ -324,6 +324,75 @@ export function fsd50kFeatureReport(fsd, base, { midDb = 4 } = {}) {
   if (lostInCluster.length) md += `- ファイル全体では拾えたのに、塊で掛け直すと 0 回になった本 ${lostInCluster.length}（${lostInCluster.map(r => `${r.id} ${r.fsdKind ?? ''} 回数 ${r.n}・塊 ${(r.clusterDrops ?? []).length}`).join('、')}）。本体 mic.js も塊に \`analyzeSamples()\` を掛けるので、塊の中に静かな区間が無い（声が塊いっぱいに続く）と同じことが起こり得る。\n`;
   const perFile = fsd.map(r => { const cl = (r.clusterDrops ?? []).filter(c => c.n > 0); return `| ${r.id} | ${r.fsdKind ?? '—'} | ${(r.seconds ?? 0).toFixed(1)} | ${r.n} | ${cl.length} | ${fi(q(cl.map(c => c.f0).filter(v => v > 0), 0.5))} | ${fi(q(cl.map(c => c.dur * 1000), 0.5))} | ${fi(q(cl.map(c => c.cent).filter(v => v > 0), 0.5))} | ${f1(q(cl.filter(c => c.n >= 2).map(c => c.lvlDrop).filter(Number.isFinite), 0.5))} | ${Number.isFinite(r.peakDb) ? f1(r.peakDb) : '—'} | ${f1(dbOf(r.thr))} | ${r.n === 0 ? whyMissed(r) : ''} | ${topNote(cl)} |`; }).join('\n');
   md += `\n<details><summary>1 本ごと（${fsd.length} 本。f0・長さ・cent・lvlDrop は塊の中央値）</summary>\n\n| Freesound ID | 種類 | 秒 | 回数（全体） | 塊 | f0 | 長さ ms | cent | lvlDrop | ピーク dBFS | しきい値 dBFS | 拾えなかった理由 | ルール判定 1 位（塊） |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n${perFile}\n\n</details>\n`;
-  md += `- YAMNet の犬らしさ（しきい値 0.3 で何本残るか）は次の歩（yamnet-check.mjs、86 本 × 最低 2 秒）。音声は tests/lab/data/ に置くだけで、リポジトリには入れない\n`;
+  md += `- YAMNet の犬らしさ（しきい値 0.3 で何本残るか）は yamnet-check.mjs の「FSD50K の CC0 の犬を YAMNet に通した結果」の表（2026-12-10、1 本 2 塊まで＋塊なしはピーク周り）。音声は tests/lab/data/ に置くだけで、リポジトリには入れない\n`;
+  return md + '\n';
+}
+
+/**
+ * フレーム RMS がいちばん大きい時刻（秒）。本体 features.js と同じ frame 1024 / hop 256（2026-12-10）。
+ * 本体の検出器が 1 回も拾えなかった本（しきい値 ≥ ピーク・45 ms 未満・小さい）でも YAMNet には「いちばん大きいところの 2 秒」を通すために使う。
+ * 声の無い（全部 0）ときは 0。
+ */
+export function peakTimeOf(x, sr, { frame = 1024, hop = 256 } = {}) {
+  const n = x.length, frames = Math.max(1, Math.floor((n - frame) / hop));
+  let best = 0, peak = -1;
+  for (let f = 0; f < frames; f++) {
+    let s = 0; const o = f * hop;
+    for (let i = 0; i < frame; i++) { const v = x[o + i] || 0; s += v * v; }
+    if (s > peak) { peak = s; best = f; }
+  }
+  return (best * hop + frame / 2) / sr;
+}
+
+/**
+ * FSD50K の 1 本から YAMNet に通す区間を選ぶ（3 歩目、2026-12-10。純粋関数）。
+ * clusters = clustersFromEvents(events, totalSec, { minSec })（本体 dogcheck.js と同じ「前を足して最低 minSec 秒の実音」）。
+ * 1 本の塊は maxClusters まで（先頭から。0 = 全部）: 86 本の塊は 213 個で、全部通すと lab-yamnet の 30 分の枠が苦しいので既定 2（110 個 + 塊なし 20 本 ≒ 130 回）。
+ * 塊が 1 つも無い本（検出器が拾えなかった・塊で掛け直すと 0 回）は、ピーク（peakSec）の少し後ろで終わる minSec 秒＝「ピーク周り」を 1 つ通す（how: 'ピーク周り'）。
+ * 戻り値: [{ start, end, n, how: '塊' | 'ピーク周り' }]
+ */
+export function pickFsd50kSegments(clusters, totalSec, { minSec = 2, maxClusters = 2, peakSec = 0, tail = 0.12 } = {}) {
+  const cl = (clusters ?? []).filter(c => c.end > c.start);
+  if (cl.length) return (maxClusters > 0 ? cl.slice(0, maxClusters) : cl).map(c => ({ start: c.start, end: c.end, n: c.n, how: '塊' }));
+  if (!(totalSec > 0)) return [];
+  let end = Math.min(totalSec, (Number.isFinite(peakSec) ? peakSec : 0) + tail);
+  let start = Math.max(0, end - minSec);
+  if (end - start < minSec) end = Math.min(totalSec, start + minSec);
+  return [{ start, end, n: 0, how: 'ピーク周り' }];
+}
+
+/**
+ * FSD50K の CC0 の犬を YAMNet に通した結果 → Markdown（3 歩目、2026-12-10。yamnet-check.mjs が呼ぶ）。
+ * rows = [{ id, fsdKind, seconds, segs: [{ start, end, n, how, seconds, dog, dogSum, top: [名前…], ms }] }]（segs は pickFsd50kSegments の区間ごとの結果）。
+ * 種類ごとに: 本・通した区間（塊／ピーク周り）・「犬」（犬らしさ ≥ threshold）の区間・1 区間でも「犬」の本・犬らしさ中央値・上位クラスの最頻・ms 中央値。
+ * ESC-50・CC0・Dog play pant の表（thresholdReport・playpantYamnetReport）とは別の行なので、従来の数字は変わらない。rows が空なら ''。
+ */
+export function fsd50kYamnetReport(rows, { threshold = 0.3, minSec = 2, maxClusters = 2 } = {}) {
+  if (!rows?.length) return '';
+  const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  const pc = v => v == null ? '—' : `${Math.round(v * 100)}%`;
+  const frac = (a, b) => b ? `${a}/${b}（${Math.round(a / b * 100)}%）` : '—';
+  const segsOf = list => list.flatMap(r => (r.segs ?? []).filter(s => s.dog != null));
+  const mode = segs => { const c = {}; for (const s of segs) { const k = s.top?.[0]; if (k) c[k] = (c[k] || 0) + 1; } const e = Object.entries(c).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])); return e.length ? e.slice(0, 2).map(([k, v]) => `${k} ${v}`).join('・') : '—'; };
+  const rowOf = (name, list) => {
+    const segs = segsOf(list), cl = segs.filter(s => s.how === '塊'), pk = segs.filter(s => s.how !== '塊');
+    const dogSegs = segs.filter(s => s.dog >= threshold);
+    const files = list.filter(r => (r.segs ?? []).some(s => s.dog != null)), dogFiles = files.filter(r => r.segs.some(s => s.dog >= threshold));
+    const ms = segs.map(s => s.ms).filter(Number.isFinite);
+    return `| ${name} | ${list.length} | ${cl.length}＋${pk.length} | ${frac(dogSegs.length, segs.length)} | ${frac(cl.filter(s => s.dog >= threshold).length, cl.length)} | ${frac(pk.filter(s => s.dog >= threshold).length, pk.length)} | ${frac(dogFiles.length, files.length)} | ${pc(q(segs.map(s => s.dog), 0.5))} | ${mode(segs)} | ${ms.length ? Math.round(q(ms, 0.5)) : '—'} |\n`;
+  };
+  const kinds = FSD50K_KINDS.filter(k => rows.some(r => (r.fsdKind ?? '（印なし）') === k));
+  const all = segsOf(rows);
+  let md = `### FSD50K の CC0 の犬 ${rows.length} 本を YAMNet に通した結果（商用可の素材。ESC-50・Dog play pant とは別の行。2026-12-10）\n\n`;
+  md += `本体 dogcheck.js と同じ「前を足して最低 ${minSec} 秒の実音」の塊（本体 mic.js の区切り）を 1 本 ${maxClusters > 0 ? `${maxClusters} 塊まで` : '全部'}通した（塊は features-check と同じ \`clustersFromEvents\`）。本体の検出器が 1 塊も拾えなかった本は「ピーク周り」（いちばん大きいところで終わる ${minSec} 秒）を 1 つ通した。「犬」= 犬らしさ（犬系クラスの最大値）≥ ${threshold}。種類は eval.csv の Bark／Growling の印。正解ラベルは無い。\n\n`;
+  md += `| 種類 | 本 | 通した区間（塊＋ピーク周り） | 「犬」（全区間） | 「犬」（塊） | 「犬」（ピーク周り） | 1 区間でも「犬」の本 | 犬らしさ中央値 | 上位クラスの最頻 | ms 中央値 |\n|---|---|---|---|---|---|---|---|---|---|\n`;
+  for (const k of kinds) md += rowOf(`dog(fsd:cc0) ${k}`, rows.filter(r => (r.fsdKind ?? '（印なし）') === k));
+  md += rowOf('**全部**', rows);
+  const dogAll = all.filter(s => s.dog >= threshold);
+  md += `\n- 読み方: (1) 「吠え」「吠え+うなり」の塊が ${threshold} でほぼ残れば（Dog play pant の吠え 13/13・ESC-50 の塊 94%）、商用可の素材でも本体の犬の声チェックは吠えを落とさない。(2) 「うなり」「Dog だけ」で落ちる本は、くんくん・息と同じく YAMNet が苦手な声の候補（落ちても「教えたら保存」で拾える、plan #14 設計メモ 3）。(3) 「ピーク周り」は検出器が拾えなかった本＝YAMNet が「犬」と言うのに本体が 0 回なら、検出のしきい値の側の弱点（accuracy.md 12-09 の既知の弱点）の裏づけ。今回: 全区間 ${all.length} のうち「犬」${dogAll.length}（${all.length ? Math.round(dogAll.length / all.length * 100) : 0}%）。\n`;
+  md += `- 注意: Freesound の投稿（録音条件はばらばら、正規化なし）。上位クラスが Dog でなく Animal／Domestic animals, pets になる塊も犬系の最大値で数える（dogScore は犬系クラスの最大）。\n`;
+  const perFile = rows.map(r => `| ${r.id} | ${r.fsdKind ?? '—'} | ${(r.seconds ?? 0).toFixed(1)} | ${(r.segs ?? []).length ? r.segs.map(s => `${s.how === '塊' ? '塊' : 'ピ'} ${(s.start ?? 0).toFixed(1)}–${(s.end ?? 0).toFixed(1)}s ${pc(s.dog)}`).join('／') : '—'} | ${(r.segs ?? []).map(s => s.top?.[0]).filter(Boolean).join('／') || '—'} |`).join('\n');
+  md += `\n<details><summary>1 本ごと（${rows.length} 本。区間ごとの犬らしさ。塊＝塊、ピ＝ピーク周り）</summary>\n\n| Freesound ID | 種類 | 秒 | 区間と犬らしさ | 上位クラス |\n|---|---|---|---|---|\n${perFile}\n\n</details>\n`;
+  md += `- 音声は tests/lab/data/ に置くだけで、リポジトリには入れない。生データは out/fsd50k-yamnet.json\n`;
   return md + '\n';
 }

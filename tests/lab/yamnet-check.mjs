@@ -12,8 +12,9 @@
 // 本体 dogcheck.js と同じ「前を足して最低 2 秒の実音」（wide/ の同名ファイル）を通す。ESC-50・CC0 の表・要点 3 行とは別の行（rows には混ぜない）。
 // 2026-12-01: 塊そのまま（clips/）は wide/ が無い本だけ通す（11-30 の run で「最低 2 秒」との差は うなり +2 本程度と分かり、110 回 ≒ 2.5 分を節約）。
 // 両方を通して比べたいときは PLAYPANT_NARROW=1。
+// 2026-12-10: FSD50K の CC0 の犬 86 本（data/fsd50k/cc0/、商用可）もあれば通す（3 歩目）。1 本 FSD50K_MAX_CLUSTERS 塊まで（既定 2）、塊が無い本は「ピーク周り」2 秒。
 //
-// 出力: 標準出力に Markdown の表、$GITHUB_STEP_SUMMARY があればそこにも追記、tests/lab/out/yamnet-result.json に生データ（切り出しは out/playpant-yamnet.json）。
+// 出力: 標準出力に Markdown の表、$GITHUB_STEP_SUMMARY があればそこにも追記、tests/lab/out/yamnet-result.json に生データ（切り出しは out/playpant-yamnet.json、FSD50K は out/fsd50k-yamnet.json）。
 import { chromium } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -25,6 +26,7 @@ import { thresholdReport, clusterReport, minSecReport, clusterCell, dogcheckRepo
 import { probeDogcheck } from './dogcheck-probe.mjs';
 import { analyzeSamples } from '../../app/js/features.js';
 import { clustersFromEvents } from '../../app/lab/yamnet.js';
+import { fsd50kKind, pickFsd50kSegments, peakTimeOf, fsd50kYamnetReport } from './fsd50k.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
@@ -115,12 +117,37 @@ try {
     }
     const ppMd = playpantYamnetReport(ppRows);
     if (ppRows.length) console.log(`Dog play pant の切り出し ${ppRows.length} 本（最低 2 秒 ${ppRows.filter(r => r.wide).length} 本、塊そのまま ${ppNarrow} 本${ppBoth ? '、PLAYPANT_NARROW=1' : ''}）を YAMNet に通した: ${Math.round((Date.now() - ppT0) / 1000)} 秒`);
+    // 2026-12-10（3 歩目）: FSD50K の CC0 の犬 86 本（lab-yamnet が成果物から data/fsd50k/cc0/ に置く）。本体 dogcheck.js と同じ「前を足して最低 2 秒」の塊を
+    // 1 本 FSD50K_MAX_CLUSTERS 塊まで（既定 2。0 = 全部。86 本の塊 213 個を全部通すと約 5 分で 30 分の枠が苦しい）、塊が無い本は「ピーク周り」2 秒を 1 つ。
+    // 種類（吠え／吠え+うなり／うなり／Dog だけ）は fsd50k-cc0-check.mjs の out/fsd50k-cc0-list.json から。ESC-50・CC0・Dog play pant の表・要点 3 行とは別（rows には混ぜない）
+    const fsdRows = [];
+    const fsdInputs = listData({ fsd50k: true }).filter(d => d.source === 'FSD50K-CC0');
+    const fsdMax = process.env.FSD50K_MAX_CLUSTERS != null ? Math.max(0, parseInt(process.env.FSD50K_MAX_CLUSTERS, 10) || 0) : 2;
+    const fsdLabels = (() => { try { return new Map(JSON.parse(fs.readFileSync(path.join(here, 'out/fsd50k-cc0-list.json'), 'utf8')).rows.map(r => [String(r.id), r.labels])); } catch { return new Map(); } })();
+    const fsdT0 = Date.now();
+    for (const d of fsdInputs) {
+      try {
+        const { x, sr } = readWav(d.path);
+        const total = x.length / sr;
+        const clusters = clustersFromEvents(analyzeSamples(x, sr).events, total, { minSec: 2 });
+        const segs = [];
+        for (const s of pickFsd50kSegments(clusters, total, { minSec: 2, maxClusters: fsdMax, peakSec: peakTimeOf(x, sr) })) {
+          const seg = x.subarray(Math.floor(s.start * sr), Math.floor(s.end * sr));
+          const r = await classify(seg, sr);
+          segs.push({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), n: s.n, how: s.how, seconds: +(seg.length / sr).toFixed(2), dog: r.dog, dogSum: r.dogSum, dogTop: r.dogTop, ms: r.ms, top: r.top.slice(0, 3).map(t => t.name) });
+        }
+        fsdRows.push({ id: d.id, file: d.file, category: d.category, fsdKind: fsd50kKind(fsdLabels.get(String(d.id))), seconds: +total.toFixed(2), clusters: clusters.length, segs });
+      } catch (e) { console.error('[fsd50k]', d.file, e?.message || e); }
+    }
+    const fsdMd = fsd50kYamnetReport(fsdRows, { maxClusters: fsdMax });
+    if (fsdRows.length) console.log(`FSD50K の CC0 の犬 ${fsdRows.length} 本（区間 ${fsdRows.reduce((a, r) => a + r.segs.length, 0)}、1 本 ${fsdMax || '全'} 塊まで）を YAMNet に通した: ${Math.round((Date.now() - fsdT0) / 1000)} 秒`);
     const line = r => `| ${r.file} | ${r.category} | ${r.seconds}s | **${r.label}** | ${(r.dog * 100).toFixed(0)}% | ${(r.dogMean * 100).toFixed(0)}% | ${(r.dogSum * 100).toFixed(0)}% | ${clusterCell(r.clusters)} | ${clusterCell(r.clustersMin?.[3])} | ${r.top.slice(0, 3).map(t => `${t.name} ${(t.score * 100).toFixed(0)}%`).join(', ')} | ${r.ms} |`;
-    summary = `### YAMNet 試作の結果（tfjs ${lab.tf}）\n\n${dogcheckMd}${thresholdReport(rows)}${clusterReport(rows)}${minSecReport(rows)}| ファイル | 種類 | 長さ | 判定 | 犬らしさ(最大) | 犬らしさ(平均) | 犬系の合計 | 塊ごと(最大) | 塊を最低 3 秒に | 上位3クラス | ms |\n|---|---|---|---|---|---|---|---|---|---|---|\n${rows.map(line).join('\n')}\n${ppMd}`;
+    summary = `### YAMNet 試作の結果（tfjs ${lab.tf}）\n\n${dogcheckMd}${thresholdReport(rows)}${clusterReport(rows)}${minSecReport(rows)}| ファイル | 種類 | 長さ | 判定 | 犬らしさ(最大) | 犬らしさ(平均) | 犬系の合計 | 塊ごと(最大) | 塊を最低 3 秒に | 上位3クラス | ms |\n|---|---|---|---|---|---|---|---|---|---|---|\n${rows.map(line).join('\n')}\n${ppMd}${fsdMd}`;
     console.log(summary);
     fs.mkdirSync(path.join(here, 'out'), { recursive: true });
     fs.writeFileSync(path.join(here, 'out/yamnet-result.json'), JSON.stringify({ tfjs: lab.tf, at: new Date().toISOString(), rows }, null, 1));
     if (ppRows.length) fs.writeFileSync(path.join(here, 'out/playpant-yamnet.json'), JSON.stringify({ tfjs: lab.tf, at: new Date().toISOString(), threshold: 0.3, rows: ppRows }, null, 1));
+    if (fsdRows.length) fs.writeFileSync(path.join(here, 'out/fsd50k-yamnet.json'), JSON.stringify({ tfjs: lab.tf, at: new Date().toISOString(), threshold: 0.3, minSec: 2, maxClusters: fsdMax, rows: fsdRows }, null, 1));
   }
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
 } finally {
