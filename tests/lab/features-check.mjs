@@ -18,6 +18,7 @@ import { clustersFromEvents, resampleTo16k, YAMNET_SR } from '../../app/lab/yamn
 import { mfccOfEvents } from '../../tools/mfcc-bench.mjs';
 import { toneOfEvents, growlReport } from './growl.mjs';
 import { fsd50kKind, fsd50kFeatureReport } from './fsd50k.mjs';
+import { secondStage, thrCapReport } from './thrcap.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 2026-11-26: Dog play pant の切り出し（playpant-check.mjs が置く）は別に数えて別の表に出す（ESC-50・CC0 の集計・要点 3 行・features-result.json は変えない）
@@ -42,15 +43,19 @@ const analyze = d => {
   // 切り出して、本体と同じ analyzeSamples() を掛け直す（しきい値は塊の中で決まるので、ファイル全体の events を分けるより本体に近い）
   // 2026-12-09: 塊ごとの 長さ・間隔・f0・cent と本体 rules() の 1 位も持つ（FSD50K の 0.3〜30 秒のファイルは塊の数字で見るため。既存の表は lvlDrop しか読まないので不変）
   const clusterDrops = clustersFromEvents(a.events, x.length / sr).map(c => {
-    const ca = analyzeSamples(x.subarray(Math.round(c.start * sr), Math.round(c.end * sr)), sr);
+    const sub = x.subarray(Math.round(c.start * sr), Math.round(c.end * sr));
+    const ca = analyzeSamples(sub, sr);
     const cf = ca.feats, cr = cf.n ? rules(cf) : null;
-    return { start: +c.start.toFixed(3), end: +c.end.toFixed(3), n: cf.n, lvlDrop: +cf.lvlDrop.toFixed(2), dur: +cf.dur.toFixed(3), gap: cf.n >= 2 ? +cf.gap.toFixed(3) : null, f0: Math.round(cf.f0), cent: Math.round(cf.cent), top: cr ? top(cr).k : null, topP: cr ? +Math.max(...Object.values(cr)).toFixed(2) : null };
+    // cap（2026-12-11、plan #13b 設計メモ 9）: 本体が 0 回の塊を しきい値の「2 段目」（20% 点 × 4 をピーク × 0.5 で頭打ち）で数え直した回数 n2。本体は触っていない
+    return { start: +c.start.toFixed(3), end: +c.end.toFixed(3), n: cf.n, lvlDrop: +cf.lvlDrop.toFixed(2), dur: +cf.dur.toFixed(3), gap: cf.n >= 2 ? +cf.gap.toFixed(3) : null, f0: Math.round(cf.f0), cent: Math.round(cf.cent), top: cr ? top(cr).k : null, topP: cr ? +Math.max(...Object.values(cr)).toFixed(2) : null, cap: secondStage(sub, sr) };
   });
   // peakDb（2026-11-27）: フレーム RMS のピークを dBFS で。本体の絶対しきい値 0.004 ≒ −48 dBFS の下なら検出器は何も拾えない（くんくん 1/7 の理由を見る列）
   const peakDb = a.peak > 0 ? +(20 * Math.log10(a.peak)).toFixed(1) : -120;
   // tone（2026-12-04、plan #13b 設計メモ 8）: 声 1 回ごとに本体と同じ窓で、本体の pitch() と直し案 pitchStrict()（貼り付き対策）、「ざらつき」acPeak を出す（うなり を拾う数字の下調べ。本体は変えていない）
   const tone = toneOfEvents(x, sr, a);
-  return { ...d, path: undefined, sr, seconds: +(x.length / sr).toFixed(2), events, mfcc, clusterDrops, tone, n: f.n, lvlDrop: +f.lvlDrop.toFixed(2), dur: +f.dur.toFixed(3), gap: +f.gap.toFixed(3), f0: Math.round(f.f0), cent: Math.round(f.cent), gapCv: +f.gapCv.toFixed(2), peak: +a.peak.toFixed(3), peakDb, thr: +a.thr.toFixed(4), top: r ? top(r).k : null, topP: r ? +Math.max(...Object.values(r)).toFixed(2) : null };
+  // cap（2026-12-11）: ファイル全体（Dog play pant の切り出しは 1 行 = 1 塊）の本体の回数 n と 2 段目の回数 n2・headroom（thrcap.mjs）
+  const cap = secondStage(x, sr);
+  return { ...d, path: undefined, sr, seconds: +(x.length / sr).toFixed(2), events, mfcc, clusterDrops, tone, cap, n: f.n, lvlDrop: +f.lvlDrop.toFixed(2), dur: +f.dur.toFixed(3), gap: +f.gap.toFixed(3), f0: Math.round(f.f0), cent: Math.round(f.cent), gapCv: +f.gapCv.toFixed(2), peak: +a.peak.toFixed(3), peakDb, thr: +a.thr.toFixed(4), top: r ? top(r).k : null, topP: r ? +Math.max(...Object.values(r)).toFixed(2) : null };
 };
 const rows = data.map(analyze);
 const ppRows = ppData.map(analyze);
@@ -83,6 +88,7 @@ md += lvlDropReport(rows); // 塊ごとの lvlDrop が くんくん／うなり 
 md += playpantFeatureReport(ppRows, rows); // Dog play pant の切り出し（種類ごと 20 本まで、複数頭）の lvlDrop・MFCC（2026-11-26。無ければ空）
 md += growlReport(ppRows, rows).md; // うなり を拾う数字（ピッチの直し案の貼り付き・取れない、acPeak、cent）を種類ごとに（2026-12-04。基準 ESC-50・参考 CC0 の行つき）
 md += fsd50kFeatureReport(fsdRows, rows); // FSD50K の CC0 の犬 86 本（商用可）を塊ごとに。種類は eval.csv の印、基準 ESC-50 の行つき（2026-12-09。無ければ空）
+md += thrCapReport(rows, ppRows, fsdRows); // しきい値の「2 段目」（20% 点 × 4 をピーク × 0.5 で頭打ち）で拾えるようになる塊と副作用（plan #13b 設計メモ 9、2026-12-11。本体は触っていない）
 console.log(md);
 fs.mkdirSync(path.join(here, 'out'), { recursive: true });
 fs.writeFileSync(path.join(here, 'out/features-result.json'), JSON.stringify({ at: new Date().toISOString(), rows }, null, 1));
