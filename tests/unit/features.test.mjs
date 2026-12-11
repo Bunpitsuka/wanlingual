@@ -235,3 +235,53 @@ test('#13b (ii): lvlDrop が kNN の距離に効く。7 つの数字が同じな
   const why = explain(q, 'lonely', samples);
   assert.ok(why.some(s => s.includes('教えてもらった似た声 3件のうち 1件が「さみしい」')), why.join(' / '));
 });
+
+// ---------- しきい値の「2 段目」（plan #13b 設計メモ 9、2026-12-12） ----------
+const SR2 = 48000;
+const rng2 = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - 0.5; };
+/** 鳴きっぱなし・遠吠え: 塊いっぱいに声が続き静かな区間が無い（tests/unit/lab-thrcap.test.mjs の howl() と同じ合成） */
+function longVoice({ sec = 1.6, amp = 0.3, seed = 2 } = {}) {
+  const r = rng2(seed), total = Math.round(sec * SR2), x = new Float32Array(total);
+  for (let i = 0; i < total; i++) x[i] = amp * (0.8 + 0.2 * Math.sin(2 * Math.PI * 0.7 * i / SR2)) * Math.sin(2 * Math.PI * 400 * i / SR2) + 0.002 * r();
+  return x;
+}
+
+test('secondStage: 既定は従来どおり（fixtures 3 本は しきい値・回数・f0 が不変）、オンでも 20% 点 × 4 がピークの半分より下なら何も変わらない', async () => {
+  const { secondStage } = await import('../lab/thrcap.mjs');
+  for (const name of ['bark4', 'howl', 'mic10s', 'silence']) {
+    const { x, sr } = wav(`../fixtures/${name}.wav`);
+    const opts = name === 'mic10s' ? { thrAbs: 0.01 } : {};
+    const a = analyzeSamples(x, sr, opts), b = analyzeSamples(x, sr, { ...opts, secondStage: true });
+    assert.equal(a.secondStage, false, name);
+    assert.equal(b.secondStage, true, name);
+    assert.equal(b.thr, a.thr, name + ': しきい値');
+    assert.equal(b.feats.n, a.feats.n, name + ': 回数');
+    assert.deepEqual(b.events.map(e => +e.f0.toFixed(1)), a.events.map(e => +e.f0.toFixed(1)), name + ': f0');
+    assert.deepEqual(b.feats, a.feats, name + ': feats');
+    // lab の secondStage() の n・n2 とも一致
+    const s = secondStage(x, sr, { thrAbs: opts.thrAbs ?? 0.004 });
+    assert.equal(s.n, a.feats.n, name + ': lab n'); assert.equal(s.n2, b.feats.n, name + ': lab n2');
+  }
+});
+
+test('secondStage: 声が塊いっぱいに続く合成音は 既定 0 回 → 2 段目で 1 回以上（lab の n2 と一致）、しきい値はピークの半分で頭打ち、長い 1 声', async () => {
+  const { secondStage } = await import('../lab/thrcap.mjs');
+  const x = longVoice();
+  const a = analyzeSamples(x, SR2, { thrAbs: 0.01 });
+  assert.equal(a.feats.n, 0, '本体は しきい値 ≥ ピーク で 0 回');
+  assert.ok(a.thr >= a.peak, `thr ${a.thr} ≥ peak ${a.peak}`);
+  const b = analyzeSamples(x, SR2, { thrAbs: 0.01, secondStage: true });
+  assert.ok(b.feats.n >= 1, '2 段目で拾える: ' + b.feats.n);
+  assert.ok(Math.abs(b.thr - b.peak * 0.5) < 1e-9, '2 段目の しきい値 = ピーク × 0.5（20% 点 × 4 の頭打ち）');
+  assert.equal(b.peak, a.peak);
+  const s = secondStage(x, SR2, { thrAbs: 0.01 });
+  assert.equal(s.n, 0); assert.equal(s.n2, b.feats.n, 'lab の n2 と同じ');
+  assert.ok(b.feats.dur > 1.0, '長い 1 声として拾う: ' + b.feats.dur);
+  assert.ok(b.feats.f0 > 380 && b.feats.f0 < 420, 'f0 ' + b.feats.f0);
+  // 判定も出る（ルールの合計は 6 つとも数字）
+  const r = rules(b.feats);
+  assert.equal(Object.keys(r).length, 6);
+  for (const v of Object.values(r)) assert.ok(Number.isFinite(v));
+  // 2 段目は「頭打ち」だけ: 絶対しきい値・ピーク × 0.18 の下限は従来どおり（無音は 2 段目でも 0 回）
+  assert.equal(analyzeSamples(wav('../fixtures/silence.wav').x, 44100, { secondStage: true }).feats.n, 0);
+});

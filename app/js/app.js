@@ -259,19 +259,33 @@ function setMicUI(on) {
   if (on) { micStartedAt = Date.now(); micBarks = 0; micTimer = setInterval(renderMicState, 1000); }
   renderMicState();
 }
+/**
+ * マイクの塊の特徴量（plan #13b 設計メモ 9、2026-12-12）。
+ * mic.js が「声があった」と検出した塊なのに analyzeSamples() が 0 回になるのは、声が塊いっぱいに続いて静かな区間が無く、
+ * しきい値の 20% 点 × 4 がピークを超えたとき（遠吠え・長い うなり・鳴きっぱなし）。そのときだけ しきい値の「2 段目」
+ * （20% 点 × 4 を ピーク × 0.5 で頭打ち）で 1 度掛け直す。1 回以上拾えた塊には掛けないので、これまでの判定は 1 つも変わらない。
+ * 録音ファイルの読み込み（runFile）には掛けない。2 段目でも 0 回なら従来どおり判定しない。
+ */
+function analyzeMicCluster(x, sr) {
+  const a = analyzeSamples(x, sr, { thrAbs: 0.01 });
+  if (a.feats.n > 0) return a;
+  const b = analyzeSamples(x, sr, { thrAbs: 0.01, secondStage: true });
+  return b.feats.n > 0 ? b : a;
+}
+function onMicCluster(x, sr, ctx) {
+  const a = analyzeMicCluster(x, sr);
+  if (a.feats.n === 0) return;
+  if (Date.now() - lastMicAt < 1500) return; // 連打防止
+  lastMicAt = Date.now();
+  $('status').textContent = '';
+  if (showResult(a, 'mic')) runDogCheck(ctx?.wide, sr);
+}
 async function toggleMic() {
   if (listener?.running) { await listener.stop(); listener = null; setMicUI(false); return; }
   const btn = $('micBtn'); btn.disabled = true;
   try {
     listener = new Listener({
-      onCluster: (x, sr, ctx) => {
-        const a = analyzeSamples(x, sr, { thrAbs: 0.01 });
-        if (a.feats.n === 0) return;
-        if (Date.now() - lastMicAt < 1500) return; // 連打防止
-        lastMicAt = Date.now();
-        $('status').textContent = '';
-        if (showResult(a, 'mic')) runDogCheck(ctx?.wide, sr);
-      },
+      onCluster: onMicCluster,
       onLevel: (rms, thr) => {
         const pct = Math.min(100, Math.round(rms / (thr * 2.5) * 100));
         $('meterBar').style.width = pct + '%';
@@ -370,4 +384,4 @@ loadRecsConfig().then(c => { recsCfg = c; });
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('sw', e)));
 }
-window.__wl = { get samples() { return samples; }, analyzeSamples, predict, setRecsConfig(c) { recsCfg = c; }, get dogcheck() { return dogcheck; }, get micBarks() { return micBarks; } }; // テスト用フック
+window.__wl = { get samples() { return samples; }, analyzeSamples, analyzeMicCluster, onMicCluster, predict, setRecsConfig(c) { recsCfg = c; }, get dogcheck() { return dogcheck; }, get micBarks() { return micBarks; } }; // テスト用フック

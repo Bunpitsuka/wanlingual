@@ -12,7 +12,8 @@
 app/                 PWA 本体（静的サイト。このフォルダをそのまま公開する）
   index.html         画面
   css/app.css        デザイン（LCD風の緑パネル、DotGothic16 / Zen Kaku Gothic New、ライト／ダーク）
-  js/features.js     特徴量抽出（吠え検出、ピッチ、スペクトル重心、声の大小のばらつき lvlDrop）
+  js/features.js     特徴量抽出（吠え検出、ピッチ、スペクトル重心、声の大小のばらつき lvlDrop。しきい値の「2 段目」opts.secondStage は
+                     声が塊いっぱいに続いて 0 回になったときだけ app.js がマイクの塊に掛け直す。録音ファイルには掛けない）
   js/classify.js     判定（ルール + kNN。kNN は 8 次元で lvlDrop も見る。ルールはまだ lvlDrop を見ない）、判定の「なぜ」（効いた特徴を言葉に）、育成度
   js/store.js        保存（localStorage。特徴量と正解だけ。音声は保存しない）
   js/mic.js          マイク常時監視 → 吠えの塊を切り出す

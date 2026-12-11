@@ -52,8 +52,9 @@ test('secondStage: 静かな区間がある連吠えでは頭打ちが効かず 
   assert.equal(h.capped, true);
   assert.ok(h.n2 >= 1, `2 段目で拾える（${h.n2}）`);
   assert.ok(h.thr2Db < h.peakDb, '2 段目の しきい値 はピークの下');
-  // 本体の analyzeSamples() も 0 回のまま（本体は触っていない）
+  // 本体の analyzeSamples() は既定（secondStage 無し）では 0 回のまま。2026-12-12 に本体へ入れた opts.secondStage では lab の n2 と同じ回数
   assert.equal(analyzeSamples(howl(), SR).feats.n, 0);
+  assert.equal(analyzeSamples(howl(), SR, { secondStage: true }).feats.n, h.n2);
 });
 
 test('thrCapReport: 種類ごとの行と「2 段目で拾える」の数が出る、材料が無ければ空', () => {

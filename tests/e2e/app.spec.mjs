@@ -134,6 +134,35 @@ test('マイク監視: 偽マイクの吠え声を自動で判定する', async 
   await expect(page.locator('body')).not.toHaveClass(/listening/);
 });
 
+test('マイク監視: 声が塊いっぱいに続く塊（遠吠え）は 1 段目で 0 回でも 2 段目で判定が出る（plan #13b 設計メモ 9）', async ({ page }) => {
+  // 偽マイクの音は mic10s.wav に固定なので、mic.js が渡す塊と同じ形の波形を作って本体の同じ入口（onMicCluster）に渡す
+  const r = await page.evaluate(() => {
+    const sr = 48000, sec = 1.6, total = Math.round(sec * sr), x = new Float32Array(total);
+    let seed = 2; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - 0.5; };
+    for (let i = 0; i < total; i++) x[i] = 0.3 * (0.8 + 0.2 * Math.sin(2 * Math.PI * 0.7 * i / sr)) * Math.sin(2 * Math.PI * 400 * i / sr) + 0.002 * rnd();
+    const one = window.__wl.analyzeSamples(x, sr, { thrAbs: 0.01 });
+    const two = window.__wl.analyzeMicCluster(x, sr);
+    window.__wl.onMicCluster(x, sr, { wide: x });
+    return { n1: one.feats.n, n2: two.feats.n, second: two.secondStage, thrOverPeak: one.thr >= one.peak, dur: two.feats.dur };
+  });
+  expect(r.n1).toBe(0);            // 従来の しきい値 では 0 回（20% 点 × 4 がピークを超える）
+  expect(r.thrOverPeak).toBe(true);
+  expect(r.second).toBe(true);     // 2 段目で拾えた
+  expect(r.n2).toBeGreaterThanOrEqual(1);
+  expect(r.dur).toBeGreaterThan(1.0);
+  await expect(page.locator('#predBig')).not.toHaveText('── ──');
+  await expect(page.locator('#predBig')).not.toHaveText('？');
+  await expect(page.locator('#answer')).toHaveClass(/on/);
+  await expect(page.locator('#feat')).toContainText(`吠え ${r.n2}回`);
+  // 教えれば通常どおり保存される（🎤）
+  await page.locator('#choices button[data-k="lonely"]').click();
+  await expect(page.locator('#hist li').first()).toContainText('🎤');
+  expect(await page.evaluate(() => window.__wl.samples[0].src)).toBe('mic');
+  // 録音ファイルの読み込みには 2 段目を掛けない: 連吠えの fixtures は従来どおり 4 回
+  await page.locator('#file').setInputFiles(fx('bark4.wav'));
+  await expect(page.locator('#feat')).toContainText('吠え 4回');
+});
+
 test('オフラインでも起動する（Service Worker）', async ({ page, context }) => {
   await page.evaluate(() => navigator.serviceWorker.ready);
   // 事前キャッシュが終わるまで待つ（キャッシュ名は sw.js の VERSION から読む）

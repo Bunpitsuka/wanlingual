@@ -98,6 +98,12 @@ export function levelDrop(levels) {
  *   連吠えはほぼ同じ大きさで鳴くので 0〜2、くんくんは小さい声が混ざるので 5 前後（docs/accuracy.md 2026-11-13）。
  *   1 回しか鳴いていなければ測れないので 0。いまは出すだけで、判定（classify.js）・表示には使っていない。
  * opts.thrAbs: 絶対しきい値の下限（マイク監視では少し高めにする）
+ * opts.secondStage（既定 false）: しきい値の「2 段目」。静かな 20% 点 × 4 を ピーク × 0.5 で頭打ちにする（plan #13b 設計メモ 9、2026-12-12）。
+ *   塊いっぱいに声が続く（遠吠え・長い うなり・鳴きっぱなし）と静かな区間が無く 20% 点 × 4 がピークを超えて回数 0 → 判定が出ないので、
+ *   mic.js が検出したのに 0 回だったときだけ app.js がこれで 1 度掛け直す（1 回以上拾えた塊・録音ファイルには掛けない＝既存の判定は不変）。
+ *   副作用は「続く音」（雨・エンジン・拍手）も声になること。犬以外の除外は犬の声チェック（dogcheck.js）の受け持ち。
+ *   数字の根拠: ESC-50 の吠えの塊 72 個は 0 回の 2 塊だけ拾え 70 塊は不変、FSD50K の 0 回の塊 33 のうち 31 が拾える（遠吠え 2 本を含む）、
+ *   Dog play pant の人の声・くんくん・息は 1 本も増えない（docs/accuracy.md 2026-12-11）。
  */
 export function analyzeSamples(x, sr, opts = {}) {
   const n = x.length;
@@ -113,7 +119,8 @@ export function analyzeSamples(x, sr, opts = {}) {
   }
   const sorted = Array.from(rms).sort((a, b) => a - b);
   const floor = sorted[Math.floor(frames * 0.2)] || 0;
-  const thr = Math.max(floor * 4, peak * 0.18, opts.thrAbs ?? 0.004);
+  const floor4 = opts.secondStage ? Math.min(floor * 4, peak * 0.5) : floor * 4;
+  const thr = Math.max(floor4, peak * 0.18, opts.thrAbs ?? 0.004);
   const ev = [];
   let inEv = false, st = 0;
   for (let f = 0; f <= frames; f++) {
@@ -160,7 +167,7 @@ export function analyzeSamples(x, sr, opts = {}) {
     durCv: events.length > 1 ? Math.sqrt(mean(durs.map(d => (d - dm) ** 2))) / Math.max(dm, 1e-6) : 0,
     lvlDrop: levelDrop(events.map(e => e.level)),
   };
-  return { feats, events, rms, thr, peak, total: n / sr };
+  return { feats, events, rms, thr, peak, total: n / sr, secondStage: !!opts.secondStage };
 }
 
 /** AudioBuffer → モノラル Float32Array */
