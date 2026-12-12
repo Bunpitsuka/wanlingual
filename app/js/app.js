@@ -1,6 +1,6 @@
 // app.js — 画面の配線。解析は features.js、判定は classify.js、保存は store.js、マイクは mic.js。
 import { analyzeSamples, mixdown } from './features.js';
-import { CATS, CAT, predict, top, growth, tally, explain } from './classify.js';
+import { CATS, CAT, predict, top, growth, tally, explain, continuedNote } from './classify.js';
 import { loadSamples, saveSamples, loadDogName, saveDogName, loadOwnerName, saveOwnerName, exportJSON, importJSON } from './store.js';
 import { Listener, platformNotes } from './mic.js';
 import { share } from './share.js';
@@ -65,11 +65,13 @@ const fmt = (v, u, d = 0) => v > 0 ? v.toFixed(d) + u : '—';
 function renderFeat(f) {
   $('feat').innerHTML = f ? `<span>吠え ${f.n}回</span><span>長さ ${fmt(f.dur * 1000, 'ms')}</span><span>間隔 ${f.n >= 2 ? fmt(f.gap * 1000, 'ms') : '—'}</span><span>ピッチ ${fmt(f.f0, 'Hz')}</span><span>明るさ ${fmt(f.cent, 'Hz')}</span>` : '';
 }
-/** 判定の「なぜ」（plan #22）。効いた特徴を 1〜3 個。決め手が無ければそう言う（6 択の推測なので迷うのが普通） */
-function renderWhy(reasons) {
+/** 判定の「なぜ」（plan #22）。効いた特徴を 1〜3 個。決め手が無ければそう言う（6 択の推測なので迷うのが普通）。
+ *  note は しきい値の「2 段目」で拾った塊の一言（classify.continuedNote、2026-12-13。無ければ出さない） */
+function renderWhy(reasons, note) {
   const el = $('why');
   if (!reasons) { el.textContent = ''; return; }
-  el.innerHTML = '<b>こう見ました:</b>' + (reasons.length ? reasons.map(r => `<span>${r}</span>`).join('・') : 'はっきりした決め手はなく、迷っています');
+  el.innerHTML = '<b>こう見ました:</b>' + (reasons.length ? reasons.map(r => `<span>${r}</span>`).join('・') : 'はっきりした決め手はなく、迷っています')
+    + (note ? `<em class="note">${note}</em>` : '');
 }
 function renderChoices(predK) {
   const el = $('choices'); el.innerHTML = '';
@@ -132,7 +134,7 @@ function showResult(a, source) {
   const lvl = confidenceLevel(s, c.k);
   $('predConf').innerHTML = `たぶん ${Math.round(s[c.k] * 100)}%（推測です）<span class="lvl ${lvl.cls}">自信 ${lvl.label}</span>`;
   $('quote').textContent = c.line(dog, owner);
-  renderWhy(explain(a.feats, c.k, samples));
+  renderWhy(explain(a.feats, c.k, samples), continuedNote(a));
   current = { f: a.feats, pred: c.k, source };
   last = { f: a.feats, pred: c.k, conf: s[c.k], quote: c.line(dog, owner) };
   $('sharebox').hidden = true; $('recs').hidden = true;

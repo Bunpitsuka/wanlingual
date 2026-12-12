@@ -75,6 +75,18 @@ function termUsable(name, f) {
  * 飼い主が教えたサンプルが 3 件以上あれば、似た声のうち何件を k と教えていたかも 1 つ足す（kNN の根拠）。
  * 戻り値: string[]（空なら「決め手なし」）。本物の翻訳ではなく推測なので、UI では「理由」ではなく「こう見ました」の調子で出す。
  */
+/**
+ * しきい値の「2 段目」で拾った塊に添える一言（plan #13b 設計メモ 9 (f)、2026-12-13。表示だけで判定の数字は変えない）。
+ * 2 段目が掛かるのは、声が塊いっぱいに続いて静かな区間が無かったとき（遠吠え・長い うなり・鳴きっぱなし）なので、
+ * 「なぜ」の末尾に「声が続いていました（1.3秒）…」と出して、いつもの連吠えとは別の見方をしたことを飼い主に伝える。
+ * a は analyzeSamples() の戻り値（secondStage・events）。2 段目でない・声が無いときは null。
+ */
+export function continuedNote(a) {
+  if (!a || !a.secondStage || !a.events || !a.events.length) return null;
+  const longest = Math.max(...a.events.map(e => e.dur || 0));
+  return `声が続いていました（${longest.toFixed(1)}秒）。切れ目が無かったので、区切りをゆるめて見ています`;
+}
+
 export function explain(f, k, samples, max = 3) {
   if (!f || !WEIGHTS[k]) return [];
   const t = terms(f);

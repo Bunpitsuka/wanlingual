@@ -79,6 +79,7 @@ canvas#wave{width:100%;height:70px;display:block;border-radius:6px}
 .why{margin:6px 0 0;font-size:.8rem;color:var(--muted);line-height:1.55}
 .why b{color:var(--fg);font-weight:600;margin-right:4px}
 .why span{white-space:nowrap}
+.why em.note{display:block;font-style:normal;margin-top:2px;white-space:normal}
 .why:empty,.result.idle .why{display:none}
 .result.notdog .why{opacity:.45;transition:opacity .3s}
 /* 犬の声チェックで「犬以外っぽい」と出た判定は薄くする（消さない。教えれば覚える） */

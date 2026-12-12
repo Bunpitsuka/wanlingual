@@ -14,7 +14,8 @@ app/                 PWA 本体（静的サイト。このフォルダをその�
   css/app.css        デザイン（LCD風の緑パネル、DotGothic16 / Zen Kaku Gothic New、ライト／ダーク）
   js/features.js     特徴量抽出（吠え検出、ピッチ、スペクトル重心、声の大小のばらつき lvlDrop。しきい値の「2 段目」opts.secondStage は
                      声が塊いっぱいに続いて 0 回になったときだけ app.js がマイクの塊に掛け直す。録音ファイルには掛けない）
-  js/classify.js     判定（ルール + kNN。kNN は 8 次元で lvlDrop も見る。ルールはまだ lvlDrop を見ない）、判定の「なぜ」（効いた特徴を言葉に）、育成度
+  js/classify.js     判定（ルール + kNN。kNN は 8 次元で lvlDrop も見る。ルールはまだ lvlDrop を見ない）、判定の「なぜ」（効いた特徴を言葉に。2 段目で拾った塊には
+                     「声が続いていました（x.x秒）」の一言 continuedNote を添える＝表示だけ）、育成度
   js/store.js        保存（localStorage。特徴量と正解だけ。音声は保存しない）
   js/mic.js          マイク常時監視 → 吠えの塊を切り出す
   js/dogcheck.js     犬の声チェック（YAMNet。**既定オフ**。画面下の「設定」トグルか `?dogcheck=on` でオン。オンのときだけ監視開始後に裏で
@@ -45,6 +46,8 @@ tests/
                      塊そのまま clips/ は wide/ が無い本だけ。両方通して比べるなら PLAYPANT_NARROW=1。2026-12-01）
                      growl.mjs は うなり を拾う数字の下調べ（plan #13b 設計メモ 8、2026-12-04）: 本体 pitch() の直し案 pitchStrict（貼り付き対策）と「ざらつき」acPeak を
                      声 1 回ごとに本体と同じ窓で出し、features-check.mjs が種類ごとの表（貼り付き・取れない・acPeak・cent）を最後に足す。本体には入れていない
+                     thrcap.mjs は しきい値の「2 段目」（本体 features.js の opts.secondStage と同じ式）で拾えるようになる塊と副作用を数え、2 段目で拾えた塊には
+                     本体と同じ判定を掛けて「ルール判定 1 位」の内訳（遠吠え・長い うなり がどの気持ちに落ちるか）も Summary に出す（2026-12-13）
 tools/og-image.mjs   OGP 画像（app/icons/og.png）の生成。mascot.js の絵と本体の色・フォントで HTML を組み、Playwright の Chromium で撮る
 tools/screenshots.mjs  docs/screenshots/ を E2E の絵（tests/e2e/screenshots/）から更新する（`npm run test:e2e && npm run shots`）
 tools/mfcc-bench.mjs   plan #13 の下調べ: ライブラリ無しの自前 MFCC（13 次元）の手順と、1 秒あたりの処理時間の計測（`node tools/mfcc-bench.mjs`。本体には入れていない。

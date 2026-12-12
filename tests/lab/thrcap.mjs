@@ -15,8 +15,13 @@
 //       capped = 頭打ちが効いた（20% 点 × 4 > ピーク × cap）
 //   countEvents(rms, thr, sr)       → { n, durs, levels }    本体と同じ区切り（90 ms 未満の切れ目は結合、45 ms 未満は捨てる）の声の回数。
 //       ピッチ・cent は出さない（判定 rules() には f0・cent が要るので、2 段目の「ルール 1 位」は本体に入れてから見る）
-//   secondStage(x, sr, opts)        → { n, n2, headroomDb, capped, thrDb, thr2Db, peakDb }  1 つの単位（塊・切り出し・ファイル）の本体の回数 n と 2 段目の回数 n2
-//   thrCapReport(rows, ppRows, fsdRows, opts) → Markdown（種類ごとに 単位の数・0 回・2 段目で拾える・headroom の分布）
+//   secondStage(x, sr, opts)        → { n, n2, headroomDb, capped, thrDb, thr2Db, peakDb, second }  1 つの単位（塊・切り出し・ファイル）の本体の回数 n と 2 段目の回数 n2。
+//       second（2026-12-13）: 本体 0 回 → 2 段目で 1 回以上の単位だけ、本体 analyzeSamples(secondStage: true) の特徴量と rules() の 1 位 { n, dur, f0, cent, top, topP }
+//       （遠吠え・長い うなり がどの気持ちに落ちるかを見る。判定の数字は本体と同じ）。それ以外は null
+//   secondStageTop(x, sr, opts)     → second の中身（上）
+//   thrCapReport(rows, ppRows, fsdRows, opts) → Markdown（種類ごとに 単位の数・0 回・2 段目で拾える・headroom の分布、2 段目で拾えた単位のルール 1 位の内訳）
+import { analyzeSamples } from '../../app/js/features.js';
+import { rules, top, CAT } from '../../app/js/classify.js';
 export const FRAME = 1024, HOP = 256;
 
 /** 本体 analyzeSamples() と同じフレーム RMS（frame 1024 / hop 256）、ピーク、静かな 20% 点 */
@@ -78,7 +83,20 @@ export function secondStage(x, sr, opts = {}) {
   const t = thresholds(x, opts);
   const n = countEvents(t.rms, t.thr, sr).n;
   const n2 = t.capped ? countEvents(t.rms, t.thr2, sr).n : n;
-  return { n, n2, headroomDb: t.headroomDb == null ? null : +t.headroomDb.toFixed(1), capped: t.capped, thrDb: dbOf(t.thr), thr2Db: dbOf(t.thr2), peakDb: dbOf(t.peak) };
+  const second = n === 0 && n2 > 0 ? secondStageTop(x, sr, opts) : null;
+  return { n, n2, headroomDb: t.headroomDb == null ? null : +t.headroomDb.toFixed(1), capped: t.capped, thrDb: dbOf(t.thr), thr2Db: dbOf(t.thr2), peakDb: dbOf(t.peak), second };
+}
+
+/**
+ * 2 段目で拾えた単位の特徴量とルール判定 1 位（2026-12-13）。本体と同じ analyzeSamples(x, sr, { secondStage: true }) を掛けて、
+ * 長さ dur・f0・cent と rules() の 1 位・その %。回数 0 なら null。cap は本体に固定（0.5）なので opts.cap は見ない（thrAbs だけ渡す）。
+ */
+export function secondStageTop(x, sr, opts = {}) {
+  const a = analyzeSamples(x, sr, { ...(opts.thrAbs != null ? { thrAbs: opts.thrAbs } : {}), secondStage: true });
+  const f = a.feats;
+  if (!f.n) return null;
+  const r = rules(f), t = top(r);
+  return { n: f.n, dur: +f.dur.toFixed(3), f0: Math.round(f.f0), cent: Math.round(f.cent), top: t.k, topP: +r[t.k].toFixed(2) };
 }
 
 /**
@@ -94,6 +112,7 @@ export function thrCapReport(rows, ppRows = [], fsdRows = [], { cap = 0.5 } = {}
   const capDb = (20 * Math.log10(cap)).toFixed(0);
   const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
   const f1 = v => v == null ? '—' : v.toFixed(1);
+  const topTag = cap => cap.second ? `（${CAT[cap.second.top]?.label ?? cap.second.top} ${Math.round(cap.second.topP * 100)}%）` : '';
   const share = (arr, pred) => arr.length ? `${Math.round(arr.filter(pred).length / arr.length * 100)}%` : '—';
   const units = {
     esc: list => list.flatMap(r => (r.clusterDrops ?? []).map(c => c.cap).filter(Boolean)),
@@ -111,7 +130,7 @@ export function thrCapReport(rows, ppRows = [], fsdRows = [], { cap = 0.5 } = {}
   const cc0 = rows.filter(r => r.source === 'CC0');
   if (!units.esc(escDogs).length && !units.file(ppRows).length && !units.file(fsdRows).length) return '';
   let md = `### 検出のしきい値の「2 段目」（20% 点 × 4 をピーク × ${cap} で頭打ち）で拾えるようになる塊と副作用（plan #13b 設計メモ 9、2026-12-11。机上、本体は触っていない）\n\n`;
-  md += `本体の しきい値 = max(静かな 20% 点 × 4, ピーク × 0.18, 0.004) は、塊の中に静かな区間が無いと 20% 点 × 4 がピークに迫り回数 0 になる。2 段目の案は \`thr2 = max(min(20% 点 × 4, ピーク × ${cap}), ピーク × 0.18, 0.004)\` を **本体が 0 回のときだけ** 掛け直す（設計メモ 9 (c) の後者）。各単位（ESC-50・FSD50K は本体 mic.js と同じ区切りの塊、Dog play pant は注釈の切り出し）に本体の回数 n と 2 段目の回数 n2 を出した。「2 段目で拾える」が吠え・うなり・遠吠えで増えれば値打ち、犬以外・人の声で増えれば副作用（犬の声チェックがオフのときに判定が出てしまう数）。headroom = 20·log10(20% 点 × 4 ÷ ピーク)。${capDb} dB を超える単位で頭打ちが効く（0 dB 以上なら本体は 0 回になり得る）。「1 回以上の単位で回数が変わる」は 2 段目を常に掛けた場合の参考（本命の形では掛けないので判定は不変）。ピッチ・cent はここでは出していないので、2 段目の「ルール判定 1 位」は本体に入れてから。\n\n`;
+  md += `本体の しきい値 = max(静かな 20% 点 × 4, ピーク × 0.18, 0.004) は、塊の中に静かな区間が無いと 20% 点 × 4 がピークに迫り回数 0 になる。2 段目の案は \`thr2 = max(min(20% 点 × 4, ピーク × ${cap}), ピーク × 0.18, 0.004)\` を **本体が 0 回のときだけ** 掛け直す（設計メモ 9 (c) の後者）。各単位（ESC-50・FSD50K は本体 mic.js と同じ区切りの塊、Dog play pant は注釈の切り出し）に本体の回数 n と 2 段目の回数 n2 を出した。「2 段目で拾える」が吠え・うなり・遠吠えで増えれば値打ち、犬以外・人の声で増えれば副作用（犬の声チェックがオフのときに判定が出てしまう数）。headroom = 20·log10(20% 点 × 4 ÷ ピーク)。${capDb} dB を超える単位で頭打ちが効く（0 dB 以上なら本体は 0 回になり得る）。「1 回以上の単位で回数が変わる」は 2 段目を常に掛けた場合の参考（本命の形では掛けないので判定は不変）。2 段目で拾えた単位には本体と同じ \`analyzeSamples(secondStage: true)\` を掛けて、ルール判定 1 位の内訳を下の表に出す（2026-12-13。遠吠え・長い うなり がどの気持ちに落ちるか）。\n\n`;
   md += `| 音 | 単位 | 本体 0 回 | 2 段目で拾える | 1 回以上の単位で回数が変わる | headroom 中央値 dB | 25–75% | 頭打ちが効く（> ${capDb} dB） | 備考 |\n|---|---|---|---|---|---|---|---|---|\n`;
   md += line('ESC-50 吠え（塊）', units.esc(escDogs), '基準。ここで増える＝拾い直せる吠え');
   const otherCats = [...new Set(escOther.map(r => r.category))].sort();
@@ -136,9 +155,29 @@ export function thrCapReport(rows, ppRows = [], fsdRows = [], { cap = 0.5 } = {}
     // 遠吠え（Howl 60〜88%、12-10 の「長い 1 声」の実例）と、ファイル全体で 0 回の本を 1 本ずつ
     const lines = fsdRows.filter(r => r.cap && (r.cap.n === 0 || (r.clusterDrops ?? []).some(c => c.cap && c.cap.n === 0))).map(r => {
       const cl = (r.clusterDrops ?? []).filter(c => c.cap);
-      return `${r.id} ${r.fsdKind ?? ''}: ファイル全体 ${r.cap.n} → ${r.cap.n2} 回（headroom ${f1(r.cap.headroomDb)} dB、ピーク ${f1(r.cap.peakDb)} dBFS）${cl.length ? `、塊 ${cl.map(c => `${c.cap.n}→${c.cap.n2}`).join('・')}` : ''}`;
+      return `${r.id} ${r.fsdKind ?? ''}: ファイル全体 ${r.cap.n} → ${r.cap.n2} 回${topTag(r.cap)}（headroom ${f1(r.cap.headroomDb)} dB、ピーク ${f1(r.cap.peakDb)} dBFS）${cl.length ? `、塊 ${cl.map(c => `${c.cap.n}→${c.cap.n2}${topTag(c.cap)}`).join('・')}` : ''}`;
     });
     if (lines.length) md += `\n- FSD50K で本体が 0 回だった本（ファイル全体か塊）: ${lines.join('／')}\n`;
+  }
+  // 2 段目で拾えた単位のルール判定 1 位（2026-12-13）。本体 app.js が 2 段目で判定するのと同じ特徴量
+  const groups = [
+    ['ESC-50 吠え（塊）', units.esc(escDogs)],
+    ['ESC-50 犬以外 8 クラス（塊）', units.esc(escOther)],
+    ...(ppRows.length ? [...new Set(ppRows.map(r => r.category))].map(t => [`Dog play pant ${t}（切り出し）`, units.file(ppRows.filter(r => r.category === t))]) : []),
+    ...(fsdRows.length ? [...new Set(fsdRows.map(r => r.fsdKind ?? '（印なし）'))].map(k => [`FSD50K CC0 ${k}（塊）`, units.esc(fsdRows.filter(r => (r.fsdKind ?? '（印なし）') === k))]) : []),
+    ...(fsdRows.length ? [['FSD50K CC0 全部（塊）', units.esc(fsdRows)], ['FSD50K CC0 全部（ファイル全体）', units.file(fsdRows)]] : []),
+  ].map(([name, us]) => [name, us.filter(u => u.second)]).filter(([, us]) => us.length);
+  if (groups.length) {
+    md += `\n#### 2 段目で拾えた単位のルール判定 1 位（本体 app.js が 2 段目で出す判定と同じ特徴量。1 位の内訳・長さ・f0）\n\n`;
+    md += `| 音 | 2 段目で拾えた | ルール 1 位の内訳 | 回数 中央値 | 長さ 中央値 ms | f0 中央値 Hz（取れた割合） | cent 中央値 Hz |\n|---|---|---|---|---|---|---|\n`;
+    for (const [name, us] of groups) {
+      const sec = us.map(u => u.second);
+      const cnt = {}; for (const s2 of sec) cnt[s2.top] = (cnt[s2.top] || 0) + 1;
+      const tops = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${CAT[k]?.label ?? k} ${v}`).join('・');
+      const f0s = sec.map(s2 => s2.f0).filter(v => v > 0);
+      md += `| ${name} | ${sec.length} | ${tops} | ${q(sec.map(s2 => s2.n), 0.5)} | ${Math.round(q(sec.map(s2 => s2.dur), 0.5) * 1000)} | ${f0s.length ? `${q(f0s, 0.5)}（${Math.round(f0s.length / sec.length * 100)}%）` : '—（0%）'} | ${q(sec.map(s2 => s2.cent), 0.5)} |\n`;
+    }
+    md += `\n- 読み方: 遠吠え・長い うなり は 1 回の長い声になるので、ルールの「1回が長い声」（さみしい・威嚇）に当たるはず。犬以外の続く音（鶏・拍手・乗り物）がどの気持ちに出るかは、犬の声チェックがオフのときの見え方。判定の数字は本体と同じで、ここで変えてはいない。\n`;
   }
   md += `\n- 読み方: ESC-50 の吠えの塊は 12-10 の机上測定どおりなら「0 回の 2 塊だけ拾える、ほかは不変」、犬以外は 13 塊ほどが新たに拾われる。Dog play pant の人の声・FSD50K の「ピーク周り」で騒音が主役の本がどれだけ増えるかが、2 段目を本体に入れるかの判断材料（入れるなら 犬の声チェックが効く条件で）。気持ちの判定の数字はここでは変えていない。\n`;
   return md + '\n';

@@ -154,13 +154,18 @@ test('マイク監視: 声が塊いっぱいに続く塊（遠吠え）は 1 段
   await expect(page.locator('#predBig')).not.toHaveText('？');
   await expect(page.locator('#answer')).toHaveClass(/on/);
   await expect(page.locator('#feat')).toContainText(`吠え ${r.n2}回`);
+  // 2 段目で拾った塊だけ「なぜ」の末尾に一言（表示だけ。2026-12-13）
+  await expect(page.locator('#why')).toContainText('こう見ました');
+  await expect(page.locator('#why em.note')).toContainText(/声が続いていました（\d+\.\d秒）/);
   // 教えれば通常どおり保存される（🎤）
   await page.locator('#choices button[data-k="lonely"]').click();
   await expect(page.locator('#hist li').first()).toContainText('🎤');
   expect(await page.evaluate(() => window.__wl.samples[0].src)).toBe('mic');
-  // 録音ファイルの読み込みには 2 段目を掛けない: 連吠えの fixtures は従来どおり 4 回
+  // 録音ファイルの読み込みには 2 段目を掛けない: 連吠えの fixtures は従来どおり 4 回、一言も出ない
   await page.locator('#file').setInputFiles(fx('bark4.wav'));
   await expect(page.locator('#feat')).toContainText('吠え 4回');
+  await expect(page.locator('#why')).toContainText('こう見ました');
+  await expect(page.locator('#why em.note')).toHaveCount(0);
 });
 
 test('オフラインでも起動する（Service Worker）', async ({ page, context }) => {

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { analyzeSamples } from '../../app/js/features.js';
 import { readWav } from '../lab/wav.mjs';
-import { thresholds, countEvents, secondStage, thrCapReport } from '../lab/thrcap.mjs';
+import { thresholds, countEvents, secondStage, secondStageTop, thrCapReport } from '../lab/thrcap.mjs';
+import { rules, CAT } from '../../app/js/classify.js';
 
 const SR = 48000;
 const rng = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - 0.5; };
@@ -76,4 +77,41 @@ test('thrCapReport: 種類ごとの行と「2 段目で拾える」の数が出�
   assert.match(md, /\| FSD50K CC0 全部（ファイル全体） \| 1 \| 1 \| \*\*1\*\* \|/);
   assert.match(md, /220104 Dog だけ: ファイル全体 0 → 1 回（headroom 4\.0 dB、ピーク -12\.0 dBFS）、塊 0→1/);
   assert.equal(thrCapReport([{ source: 'ESC-50', category: 'dog', clusterDrops: [] }]), '');
+  // second が無い（古い形）なら「ルール判定 1 位」の表は出ない
+  assert.doesNotMatch(md, /2 段目で拾えた単位のルール判定 1 位/);
+});
+
+test('secondStage().second / secondStageTop（2026-12-13）: 本体 0 回 → 2 段目で拾えた単位だけ、本体 analyzeSamples(secondStage: true) と同じ回数・f0・rules() の 1 位が付く。thrCapReport はその内訳の表と塊ごとの（気持ち %）を出す', () => {
+  const h = secondStage(howl(), SR);
+  assert.equal(h.n, 0); assert.ok(h.n2 >= 1);
+  assert.ok(h.second, '2 段目で拾えた単位には second が付く');
+  const a = analyzeSamples(howl(), SR, { secondStage: true });
+  const r = rules(a.feats);
+  assert.equal(h.second.n, a.feats.n);
+  assert.equal(h.second.f0, Math.round(a.feats.f0));
+  assert.equal(h.second.dur, +a.feats.dur.toFixed(3));
+  assert.equal(h.second.top, Object.entries(r).sort((p, q) => q[1] - p[1])[0][0], 'rules() の 1 位');
+  assert.ok(CAT[h.second.top], '6 つの気持ちのどれか');
+  assert.deepEqual(secondStageTop(howl(), SR), h.second);
+  // 従来どおり拾える連吠え（n ≥ 1）と、2 段目でも 0 回の無音には付かない
+  assert.equal(secondStage(barks(), SR).second, null);
+  const sil = new Float32Array(SR);
+  assert.equal(secondStage(sil, SR).second, null);
+  assert.equal(secondStageTop(sil, SR), null);
+  // thrAbs は本体と同じく渡る（マイクの塊は 0.01）
+  assert.equal(secondStageTop(howl(), SR, { thrAbs: 0.01 }).n, analyzeSamples(howl(), SR, { thrAbs: 0.01, secondStage: true }).feats.n);
+  // 表
+  const cl = (n, n2, hr, second = null) => ({ n, cap: { n, n2, headroomDb: hr, capped: hr > -6, thrDb: -20, thr2Db: -26, peakDb: -10, second } });
+  const sec = (top, topP, f0 = 300, dur = 1.2, n = 1) => ({ n, dur, f0, cent: 1200, top, topP });
+  const rows = [{ source: 'ESC-50', category: 'dog', file: 'a.wav', clusterDrops: [cl(3, 3, -24), cl(0, 1, 2, sec('lonely', 0.41))], cap: { n: 3, n2: 3, headroomDb: -20 } },
+    { source: 'ESC-50', category: 'rooster', file: 'r.wav', clusterDrops: [cl(0, 2, 1, sec('alarm', 0.5, 0, 0.3, 2)), cl(0, 1, 0, sec('threat', 0.38, 180))], cap: { n: 0, n2: 2, headroomDb: 1 } }];
+  const fsd = [{ source: 'FSD50K-CC0', id: '220105', fsdKind: 'Dog だけ', clusterDrops: [cl(0, 1, 3, sec('lonely', 0.44, 420, 2.1))], cap: { n: 0, n2: 1, headroomDb: 4, peakDb: -12, second: sec('threat', 0.4, 150, 2.5) } }];
+  const md = thrCapReport(rows, [], fsd);
+  assert.match(md, /2 段目で拾えた単位のルール判定 1 位/);
+  assert.match(md, /\| ESC-50 吠え（塊） \| 1 \| さみしい 1 \| 1 \| 1200 \| 300（100%） \| 1200 \|/);
+  assert.match(md, /\| ESC-50 犬以外 8 クラス（塊） \| 2 \| (警戒 1・威嚇 1|威嚇 1・警戒 1) \| /);
+  assert.match(md, /\| ESC-50 犬以外 8 クラス（塊） \| 2 \| [^|]+\| [^|]+\| [^|]+\| 180（50%） \|/);
+  assert.match(md, /\| FSD50K CC0 Dog だけ（塊） \| 1 \| さみしい 1 \|/);
+  assert.match(md, /\| FSD50K CC0 全部（ファイル全体） \| 1 \| 威嚇 1 \|/);
+  assert.match(md, /220105 Dog だけ: ファイル全体 0 → 1 回（威嚇 40%）（headroom 4\.0 dB、ピーク -12\.0 dBFS）、塊 0→1（さみしい 44%）/);
 });

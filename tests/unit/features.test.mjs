@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as features from '../../app/js/features.js';
 import { analyzeSamples } from '../../app/js/features.js';
-import { rules, predict, knn, neighbors, growth, tally, explain, terms, WEIGHTS, CATS } from '../../app/js/classify.js';
+import { rules, predict, knn, neighbors, growth, tally, explain, terms, WEIGHTS, CATS, continuedNote } from '../../app/js/classify.js';
 
 function wav(path) {
   const b = readFileSync(new URL(path, import.meta.url));
@@ -284,4 +284,26 @@ test('secondStage: 声が塊いっぱいに続く合成音は 既定 0 回 → 2
   for (const v of Object.values(r)) assert.ok(Number.isFinite(v));
   // 2 段目は「頭打ち」だけ: 絶対しきい値・ピーク × 0.18 の下限は従来どおり（無音は 2 段目でも 0 回）
   assert.equal(analyzeSamples(wav('../fixtures/silence.wav').x, 44100, { secondStage: true }).feats.n, 0);
+});
+
+test('continuedNote（2 段目の一言、表示だけ）: 2 段目で拾った塊には「声が続いていました（x.x秒）」、従来の塊・0 回・2 段目でも 0 回なら null。explain の中身は変えない', () => {
+  const x = longVoice();
+  const b = analyzeSamples(x, SR2, { thrAbs: 0.01, secondStage: true });
+  const note = continuedNote(b);
+  assert.ok(note, '2 段目で拾えた塊には一言が付く');
+  const m = note.match(/^声が続いていました（(\d+\.\d)秒）/);
+  assert.ok(m, note);
+  const longest = Math.max(...b.events.map(e => e.dur));
+  assert.equal(m[1], longest.toFixed(1), 'いちばん長い声の秒数');
+  assert.ok(longest > 1.0);
+  // 従来の塊（fixtures の連吠え）は secondStage false → null。secondStage: true でも 1 段目と同じに拾えた塊には app.js が掛けないが、関数としては flag を見るだけ
+  const bark = wav('../fixtures/bark4.wav');
+  assert.equal(continuedNote(analyzeSamples(bark.x, bark.sr)), null);
+  // 0 回（無音）は 2 段目でも null
+  const sil = wav('../fixtures/silence.wav');
+  assert.equal(continuedNote(analyzeSamples(sil.x, sil.sr, { secondStage: true })), null);
+  assert.equal(continuedNote(null), null);
+  // 判定の「なぜ」（explain）は 2 段目かどうかで変わらない（数字は同じ特徴量から）
+  const k = Object.entries(rules(b.feats)).sort((p, q) => q[1] - p[1])[0][0];
+  assert.deepEqual(explain(b.feats, k, []), explain({ ...b.feats }, k, []));
 });
