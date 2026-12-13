@@ -16,7 +16,7 @@
 //   countEvents(rms, thr, sr)       → { n, durs, levels }    本体と同じ区切り（90 ms 未満の切れ目は結合、45 ms 未満は捨てる）の声の回数。
 //       ピッチ・cent は出さない（判定 rules() には f0・cent が要るので、2 段目の「ルール 1 位」は本体に入れてから見る）
 //   secondStage(x, sr, opts)        → { n, n2, headroomDb, capped, thrDb, thr2Db, peakDb, second }  1 つの単位（塊・切り出し・ファイル）の本体の回数 n と 2 段目の回数 n2。
-//       second（2026-12-13）: 本体 0 回 → 2 段目で 1 回以上の単位だけ、本体 analyzeSamples(secondStage: true) の特徴量と rules() の 1 位 { n, dur, f0, cent, top, topP }
+//       second（2026-12-13）: 本体 0 回 → 2 段目で 1 回以上の単位だけ、本体 analyzeSamples(secondStage: true) の特徴量と rules() の 1 位 { n, dur, gap, gapCv, f0, cent, top, topP }
 //       （遠吠え・長い うなり がどの気持ちに落ちるかを見る。判定の数字は本体と同じ）。それ以外は null
 //   secondStageTop(x, sr, opts)     → second の中身（上）
 //   thrCapReport(rows, ppRows, fsdRows, opts) → Markdown（種類ごとに 単位の数・0 回・2 段目で拾える・headroom の分布、2 段目で拾えた単位のルール 1 位の内訳）
@@ -96,7 +96,8 @@ export function secondStageTop(x, sr, opts = {}) {
   const f = a.feats;
   if (!f.n) return null;
   const r = rules(f), t = top(r);
-  return { n: f.n, dur: +f.dur.toFixed(3), f0: Math.round(f.f0), cent: Math.round(f.cent), top: t.k, topP: +r[t.k].toFixed(2) };
+  // gap・gapCv（2026-12-14）: howlrule.mjs が同じ特徴量でルールの直し案を当て直すために持つ（1 回の声なら gap 0・gapCv 1 ＝本体と同じ）
+  return { n: f.n, dur: +f.dur.toFixed(3), gap: +f.gap.toFixed(3), gapCv: +f.gapCv.toFixed(2), f0: Math.round(f.f0), cent: Math.round(f.cent), top: t.k, topP: +r[t.k].toFixed(2) };
 }
 
 /**
