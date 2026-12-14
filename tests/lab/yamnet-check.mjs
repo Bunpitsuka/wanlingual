@@ -27,6 +27,7 @@ import { probeDogcheck } from './dogcheck-probe.mjs';
 import { analyzeSamples } from '../../app/js/features.js';
 import { clustersFromEvents } from '../../app/lab/yamnet.js';
 import { fsd50kKind, pickFsd50kSegments, peakTimeOf, fsd50kYamnetReport } from './fsd50k.mjs';
+import { howlYamnetReport } from './howlrule.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
@@ -139,7 +140,10 @@ try {
         fsdRows.push({ id: d.id, file: d.file, category: d.category, fsdKind: fsd50kKind(fsdLabels.get(String(d.id))), seconds: +total.toFixed(2), clusters: clusters.length, segs });
       } catch (e) { console.error('[fsd50k]', d.file, e?.message || e); }
     }
-    const fsdMd = fsd50kYamnetReport(fsdRows, { maxClusters: fsdMax });
+    // 2026-12-15: 同じ run の features-check が残した out/fsd50k-features.json（塊ごとの 長さ・f0・cap.second）から「長い声（howl > 0）」の単位を拾い、
+    // いま通した YAMNet の犬らしさ・上位クラスを添える（「遠吠え が 威嚇 に落ちる」件の C の副作用 5 単位が騒音か本物の犬かを分ける。無ければ空）
+    const fsdFeat = (() => { try { return JSON.parse(fs.readFileSync(path.join(here, 'out/fsd50k-features.json'), 'utf8')).rows ?? []; } catch { return []; } })();
+    const fsdMd = fsd50kYamnetReport(fsdRows, { maxClusters: fsdMax }) + howlYamnetReport(fsdFeat, fsdRows);
     if (fsdRows.length) console.log(`FSD50K の CC0 の犬 ${fsdRows.length} 本（区間 ${fsdRows.reduce((a, r) => a + r.segs.length, 0)}、1 本 ${fsdMax || '全'} 塊まで）を YAMNet に通した: ${Math.round((Date.now() - fsdT0) / 1000)} 秒`);
     const line = r => `| ${r.file} | ${r.category} | ${r.seconds}s | **${r.label}** | ${(r.dog * 100).toFixed(0)}% | ${(r.dogMean * 100).toFixed(0)}% | ${(r.dogSum * 100).toFixed(0)}% | ${clusterCell(r.clusters)} | ${clusterCell(r.clustersMin?.[3])} | ${r.top.slice(0, 3).map(t => `${t.name} ${(t.score * 100).toFixed(0)}%`).join(', ')} | ${r.ms} |`;
     summary = `### YAMNet 試作の結果（tfjs ${lab.tf}）\n\n${dogcheckMd}${thresholdReport(rows)}${clusterReport(rows)}${minSecReport(rows)}| ファイル | 種類 | 長さ | 判定 | 犬らしさ(最大) | 犬らしさ(平均) | 犬系の合計 | 塊ごと(最大) | 塊を最低 3 秒に | 上位3クラス | ms |\n|---|---|---|---|---|---|---|---|---|---|---|\n${rows.map(line).join('\n')}\n${ppMd}${fsdMd}`;
