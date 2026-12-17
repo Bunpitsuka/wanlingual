@@ -20,6 +20,8 @@ app/                 PWA 本体（静的サイト。このフォルダをその�
   js/mic.js          マイク常時監視 → 吠えの塊を切り出す
   js/dogcheck.js     犬の声チェック（YAMNet。**既定オフ**。画面下の「設定」トグルか `?dogcheck=on` でオン。オンのときだけ監視開始後に裏で
                      tfjs（SRI 付き）とモデルを読む。犬らしさが低い音は判定を薄く表示して「犬の声ではないかも」と添える。教えれば通常どおり覚える）
+  js/collect.js      「判定の改善に協力する（任意）」で送る 1 件を作る・検査する純粋関数（buildPayload / validate。docs/backend-design.md）。
+                     **まだ app.js からは呼んでいない**。送信先 URL は collect.json（空のまま＝トグルも送信も出ない。入れるのは社長）
   js/voice.js        セリフの読み上げ: 端末にある日本語の声を選び、気持ちごとに高さ・速さを少し変える（声はネットから取らない）
   js/app.js          画面の配線
   sw.js              オフライン用 service worker（更新時は VERSION を上げる。外部オリジンはフォントだけキャッシュし、tfjs・モデルには触らない）

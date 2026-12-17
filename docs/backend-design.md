@@ -122,7 +122,7 @@ IP・User-Agent・Cookie の列は **作らない**（Worker のログも既定�
 
 ## 8. 順番（決まってから。1 晩 1 つ）
 
-1. `app/js/collect.js` の純粋関数（`buildPayload`・`validate`）と単体テスト。`app/collect.json` を空で置く。トグルはまだ出さない（URL が空なので出ない）。
+1. `app/js/collect.js` の純粋関数（`buildPayload`・`validate`）と単体テスト。`app/collect.json` を空で置く。トグルはまだ出さない（URL が空なので出ない）。**→ 2026-12-18 完了**（単体テスト 7 本、sw wl-v20。`validate()` の範囲は 4 節のとおり＋ `t` は「HH:00:00Z」の形だけ、`app` は `wl-v数字`、`id`／`dev` は UUID の形、JSON は 2 KB まで。1 件は bark4 で 371 バイト）。
 2. `worker/`（`index.mjs`・`schema.sql`・`wrangler.toml`）と、ハンドラを Node から直接呼ぶ単体テスト（D1 の代わりに配列）。`wrangler dev --local` で `curl` の疎通を日報に。
 3. `app.js` の配線（`label()` の末尾 1 行、キュー、設定トグル、注意書き）と E2E。`sw.js` の VERSION。ここまでが「試作」。
 4. **社長**: アカウント → deploy → `collect.json` に URL。ここが「初回稼働」。

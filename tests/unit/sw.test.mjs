@@ -94,5 +94,6 @@ test('sw.js: 自分のファイルは従来どおり扱い、GET 以外は触ら
 test('sw.js: 事前キャッシュに tfjs・モデルを入れていない／dogcheck.js は入っている', () => {
   const shell = src.match(/const SHELL = \[([^\]]+)\]/)[1];
   assert.ok(shell.includes('./js/dogcheck.js'));
+  assert.ok(shell.includes('./js/collect.js') && shell.includes('./collect.json'), '収集の純粋関数と空の設定ファイルも事前キャッシュ（2026-12-18）');
   assert.ok(!/jsdelivr|tfhub|kaggle|lab\//.test(shell));
 });
