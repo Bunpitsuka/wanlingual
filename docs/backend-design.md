@@ -123,7 +123,7 @@ IP・User-Agent・Cookie の列は **作らない**（Worker のログも既定�
 ## 8. 順番（決まってから。1 晩 1 つ）
 
 1. `app/js/collect.js` の純粋関数（`buildPayload`・`validate`）と単体テスト。`app/collect.json` を空で置く。トグルはまだ出さない（URL が空なので出ない）。**→ 2026-12-18 完了**（単体テスト 7 本、sw wl-v20。`validate()` の範囲は 4 節のとおり＋ `t` は「HH:00:00Z」の形だけ、`app` は `wl-v数字`、`id`／`dev` は UUID の形、JSON は 2 KB まで。1 件は bark4 で 371 バイト）。
-2. `worker/`（`index.mjs`・`schema.sql`・`wrangler.toml`）と、ハンドラを Node から直接呼ぶ単体テスト（D1 の代わりに配列）。`wrangler dev --local` で `curl` の疎通を日報に。
+2. `worker/`（`index.mjs`・`schema.sql`・`wrangler.toml`）と、ハンドラを Node から直接呼ぶ単体テスト（D1 の代わりに配列）。`wrangler dev --local` で `curl` の疎通を日報に。**→ 2026-12-19 に `index.mjs`・`schema.sql`・`README.md`（社長の 5 手）と単体テスト 9 本まで完了**（`memoryStore` と `d1Store` が同じ 5 つの関数。stats は 6 節のとおり mic だけで的中率、`n_samples ≥ 10` の行、0 件なら null。export は `EXPORT_TOKEN` 未設定なら 403）。残り＝`wrangler.toml`（`database_id` はアカウントができてから）、wrangler を devDependencies に入れて `wrangler dev --local` の疎通 → 7 節の 1 の返事待ち。
 3. `app.js` の配線（`label()` の末尾 1 行、キュー、設定トグル、注意書き）と E2E。`sw.js` の VERSION。ここまでが「試作」。
 4. **社長**: アカウント → deploy → `collect.json` に URL。ここが「初回稼働」。
 5. `GET /v1/stats` を毎晩の日報の「数字」に出す。20 件たまったら `docs/accuracy.md` に最初の的中率。
