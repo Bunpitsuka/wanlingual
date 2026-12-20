@@ -20,8 +20,11 @@ app/                 PWA 本体（静的サイト。このフォルダをその�
   js/mic.js          マイク常時監視 → 吠えの塊を切り出す
   js/dogcheck.js     犬の声チェック（YAMNet。**既定オフ**。画面下の「設定」トグルか `?dogcheck=on` でオン。オンのときだけ監視開始後に裏で
                      tfjs（SRI 付き）とモデルを読む。犬らしさが低い音は判定を薄く表示して「犬の声ではないかも」と添える。教えれば通常どおり覚える）
-  js/collect.js      「判定の改善に協力する（任意）」で送る 1 件を作る・検査する純粋関数（buildPayload / validate。docs/backend-design.md）。
-                     **まだ app.js からは呼んでいない**。送信先 URL は collect.json（空のまま＝トグルも送信も出ない。入れるのは社長）
+  js/collect.js      「判定の改善に協力する（任意）」で送る 1 件を作る・検査する純粋関数（buildPayload / validate）と端末側の配線
+                     （同意 wl.collect は既定オフ、送れなかった件のキュー wl.collect.queue、maybeCollect / resendQueued。docs/backend-design.md）。
+                     app.js の label() の末尾から呼ぶが、送信先 URL が collect.json に無い間は何もしない（fetch は 1 回も飛ばない。E2E で固定）。
+                     同意のトグルはまだ画面に無い（文言は社長の返事待ち）。collect.json は空のまま（入れるのは社長）
+  js/version.js      アプリの版 APP_VERSION（sw.js の VERSION と同じ文字列。単体テストで一致を固定。送る 1 件の app 欄に入る）
   js/voice.js        セリフの読み上げ: 端末にある日本語の声を選び、気持ちごとに高さ・速さを少し変える（声はネットから取らない）
   js/app.js          画面の配線
   sw.js              オフライン用 service worker（更新時は VERSION を上げる。外部オリジンはフォントだけキャッシュし、tfjs・モデルには触らない）
@@ -75,7 +78,7 @@ npm run test:e2e     # 初回は npm install と npx playwright install chromium
 npm run shots        # E2E の絵で docs/screenshots/ を更新（画面を変えたら E2E のあとに）
 ```
 
-- `app/` を変えたら `app/sw.js` の `VERSION` を上げる（例 `wl-v16` → `wl-v17`）。テストが通らない変更は push しない。
+- `app/` を変えたら `app/sw.js` の `VERSION` と `app/js/version.js` の `APP_VERSION` を同じ値で上げる（例 `wl-v20` → `wl-v21`。食い違うと単体テストが落ちる）。テストが通らない変更は push しない。
 - `npm run shots` は画面を変えた夜だけ。E2E が撮った絵と docs の絵をバイト単位で比べ、同じ絵は触らない（`tools/screenshots.mjs` の `SHOTS` 表がどの絵を置くかを決める）。
 - この作業環境では Chromium の置き場を指す必要があることがある: `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/opt/pw-browsers/chromium-1243/chrome-linux64/chrome npm run test:e2e`（無ければ `npx playwright install chromium`）。
 - push 後の確認: `gh run list -R Bunpitsuka/wanlingual --limit 3` で `deploy-pages`（約 35 秒）と `lab-yamnet`（約 20〜26 分）が success になること。

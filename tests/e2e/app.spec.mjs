@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { CATS } from '../../app/js/classify.js';
 import { TONES } from '../../app/js/voice.js';
+import { validate as validateCollect, PAYLOAD_KEYS } from '../../app/js/collect.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fx = f => path.join(here, '../fixtures', f);
@@ -241,6 +242,83 @@ test('おすすめ: ID 未設定なら出ない、設定すればアフィリエ
   await expect(a).toHaveAttribute('href', /tag=test-22/);
   await expect(a).toHaveAttribute('rel', /sponsored/);
   await expect(page.locator('#recsNote')).toContainText('アソシエイト');
+});
+
+test('判定の改善に協力（plan #25 順番 3）: 既定では教えても POST は 1 回も飛ばず、何も保存されない（collect.json が空＝トグルも無い）', async ({ page }) => {
+  const posts = [], foreign = [];
+  await page.route('**/*', r => {
+    const req = r.request(); const u = new URL(req.url());
+    if (req.method() !== 'GET') posts.push(`${req.method()} ${req.url()}`);
+    if (u.hostname !== '127.0.0.1' && !u.hostname.startsWith('fonts.')) foreign.push(req.url());
+    return r.continue();
+  });
+  await page.reload();
+  await page.locator('#file').setInputFiles(fx('bark4.wav'));
+  await expect(page.locator('#answer')).toHaveClass(/on/, { timeout: 15000 });
+  await page.locator('#choices button[data-k="lonely"]').click();
+  await expect(page.locator('#lvLabel')).toHaveText('LV.1');
+  await page.locator('#file').setInputFiles(fx('bark4.wav'));
+  await expect(page.locator('#answer')).toHaveClass(/on/, { timeout: 15000 });
+  await page.locator('#choices button[data-k="alarm"]').click();
+  await expect(page.locator('#lvLabel')).toHaveText('LV.2');
+  await page.waitForTimeout(300);
+  expect(posts).toEqual([]);
+  expect(foreign).toEqual([]);
+  const ls = await page.evaluate(() => ({ consent: localStorage.getItem('wl.collect'), queue: localStorage.getItem('wl.collect.queue') }));
+  expect(ls).toEqual({ consent: null, queue: null });
+  await expect(page.locator('#collectToggle')).toHaveCount(0); // トグルはまだ無い（URL が空の間は出さない。文言は社長の返事待ち）
+});
+
+test('判定の改善に協力（plan #25 順番 3）: 偽の送信先＋同意オンなら教えた 1 件だけ POST、中身は検査を通り音声・名前が無い。失敗 → キュー → 次に教えたとき古い順に再送', async ({ page }) => {
+  const URL_ = 'https://wanlingual-collect.example.workers.dev/v1/samples';
+  const posted = []; let failNext = true;
+  const cors = { 'access-control-allow-origin': 'http://127.0.0.1:4173', 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' };
+  await page.route(URL_, r => {
+    const req = r.request();
+    if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+    if (failNext) { failNext = false; return r.abort('failed'); }
+    posted.push(req.postDataJSON());
+    return r.fulfill({ status: 201, headers: cors, body: '' });
+  });
+  await page.evaluate(() => { localStorage.setItem('wl.collect', '1'); });
+  await page.reload();
+  await page.evaluate(u => window.__wl.setCollectUrl(u), URL_);
+  await page.locator('#dogName').fill('ぽち');
+  // 1 件目: 送信先が落ちている → キューに残る（画面には何も出ない）
+  await page.locator('#file').setInputFiles(fx('bark4.wav'));
+  await expect(page.locator('#answer')).toHaveClass(/on/, { timeout: 15000 });
+  await page.locator('#choices button[data-k="lonely"]').click();
+  await expect(page.locator('#lvLabel')).toHaveText('LV.1');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('wl.collect.queue') || '[]').length)).toBe(1);
+  expect(posted.length).toBe(0);
+  // 2 件目: つながった → 1 件目（古い方）から順に 2 件届き、キューは空
+  await page.locator('#file').setInputFiles(fx('bark4.wav'));
+  await expect(page.locator('#answer')).toHaveClass(/on/, { timeout: 15000 });
+  await page.locator('#choices button[data-k="alarm"]').click();
+  await expect(page.locator('#lvLabel')).toHaveText('LV.2');
+  await expect.poll(() => posted.length).toBe(2);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('wl.collect.queue'))).toBe(null);
+  expect(posted.map(p => p.label)).toEqual(['lonely', 'alarm']);
+  expect(posted.map(p => p.nSamples)).toEqual([0, 1]);
+  for (const p of posted) {
+    expect(Object.keys(p)).toEqual(PAYLOAD_KEYS);
+    const v = validateCollect(p); expect(v.errors).toEqual([]); expect(v.ok).toBe(true);
+    expect(p.src).toBe('file'); expect(p.dev).toBe(null); expect(p.app).toMatch(/^wl-v\d+$/);
+    const txt = JSON.stringify(p);
+    expect(txt).not.toContain('ぽち');
+    for (const w of ['audio', 'wav', 'rms', 'events', 'name', 'email']) expect(txt).not.toContain(`"${w}"`);
+    expect(txt.length).toBeLessThan(600);
+  }
+  // 再読み込み: 同意オフに戻すと、URL があっても送らない
+  await page.evaluate(() => { localStorage.removeItem('wl.collect'); });
+  await page.reload();
+  await page.evaluate(u => window.__wl.setCollectUrl(u), URL_);
+  await page.locator('#file').setInputFiles(fx('bark4.wav'));
+  await expect(page.locator('#answer')).toHaveClass(/on/, { timeout: 15000 });
+  await page.locator('#choices button[data-k="play"]').click();
+  await expect(page.locator('#lvLabel')).toHaveText('LV.3');
+  await page.waitForTimeout(300);
+  expect(posted.length).toBe(2);
 });
 
 test('結果をシェア: 画像カードができる（共有シートが無い環境は画像表示にフォールバック）', async ({ page }) => {

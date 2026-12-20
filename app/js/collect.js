@@ -3,8 +3,9 @@
 // 音声・波形・名前・連絡先が入る余地が無いように、キーの一覧（PAYLOAD_KEYS / FEAT_KEYS）を固定し、それ以外は捨てる・はねる。
 // サーバー側（Worker）も同じ validate() を使う予定なので、このファイルは他のモジュールに依存しない。
 //
-// 2026-12-18 時点: まだ app.js からは呼ばれていない（設計の順番 1）。送信先 URL が app/collect.json に無い間は、
-// 設定のトグルも送信も公開ページには現れない（collectUrl() が null）。初回稼働は社長が URL を入れたとき。
+// 2026-12-21 時点（設計の順番 3 のうちトグルを出さない部分）: app.js の label() の末尾から maybeCollect() が呼ばれるが、
+// 送信先 URL が app/collect.json に無い間は collectUrl() が null で何もしない（fetch は 1 回も飛ばない。E2E で固定）。
+// 同意（localStorage wl.collect、既定オフ）のトグルはまだ画面に無い＝文言（社長に聞くこと 3）が決まってから。初回稼働は社長が URL を入れたとき。
 
 /** この形式のバージョン（サーバーは v が違う件を 400 ではねる） */
 export const FORMAT_VERSION = 1;
@@ -143,4 +144,93 @@ export function pushQueue(queue, item, max = QUEUE_MAX) {
   const q = (Array.isArray(queue) ? queue : []).filter(x => !(isObj(x) && isObj(item) && x.id === item.id));
   q.push(item);
   return q.length > max ? q.slice(q.length - max) : q;
+}
+
+// ---------- 端末側の配線（2026-12-21。順番 3 のうち、設定トグルを出さずにできる部分） ----------
+// 同意（既定オフ）と送れなかった件のキューは localStorage。送信先 URL が無ければ何も起きない。
+// localStorage・fetch は引数で差し替えられるようにして、単体テストは Node だけで通す。
+
+/** 同意の保存キー（'1' のときだけ送る。既定は無い＝オフ） */
+export const CONSENT_KEY = 'wl.collect';
+/** 送れなかった件の保存キー（JSON の配列、QUEUE_MAX 件まで） */
+export const QUEUE_KEY = 'wl.collect.queue';
+
+const storage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+
+/** 同意がオンか（既定オフ。URL が無ければ app.js はこれを見ずに return する） */
+export function isEnabled(ls = storage()) { try { return ls?.getItem(CONSENT_KEY) === '1'; } catch { return false; } }
+/** 同意を変える（トグルはまだ画面に無い。テストと、文言が決まったあとのトグルから呼ぶ） */
+export function setEnabled(on, ls = storage()) { try { on ? ls?.setItem(CONSENT_KEY, '1') : ls?.removeItem(CONSENT_KEY); } catch {} }
+
+/** app/collect.json を読んで送信先 URL（https）を返す。無い・壊れている・空 → null */
+export async function loadConfig(url = './collect.json', fetchFn = globalThis.fetch) {
+  try {
+    const res = await fetchFn(url, { cache: 'no-cache' }); if (!res.ok) return null;
+    return collectUrl(await res.json());
+  } catch { return null; }
+}
+
+/** キューを読む（壊れていれば空）。検査に通らない件は読み捨てる＝古い形式が残っても送らない */
+export function loadQueue(ls = storage()) {
+  try {
+    const q = JSON.parse(ls?.getItem(QUEUE_KEY) || '[]');
+    return Array.isArray(q) ? q.filter(p => validate(p).ok) : [];
+  } catch { return []; }
+}
+export function saveQueue(queue, ls = storage()) {
+  try { queue.length ? ls?.setItem(QUEUE_KEY, JSON.stringify(queue)) : ls?.removeItem(QUEUE_KEY); } catch {}
+}
+
+/**
+ * 1 件を POST する。戻り値は 'sent'（2xx）／'drop'（409 の重複や 400・413 など、送り直しても通らない 4xx）／'retry'（ネット無し・5xx・429）。
+ * 失敗しても例外は出さない。
+ */
+export async function send(url, payload, fetchFn = globalThis.fetch) {
+  try {
+    const res = await fetchFn(url, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    if (res.ok) return 'sent';
+    if (res.status === 429 || res.status >= 500) return 'retry';
+    return 'drop';
+  } catch { return 'retry'; }
+}
+
+/**
+ * キューを古い順に送る。'retry' が出たらそこで止めて残りをそのまま返す（たぶんオフライン。次に教えたとき・次回起動時にもう一度）。
+ * 戻り値は残ったキュー（新しい配列）。
+ */
+export async function flush(url, queue, fetchFn = globalThis.fetch) {
+  const rest = [...(Array.isArray(queue) ? queue : [])];
+  while (rest.length) {
+    const r = await send(url, rest[0], fetchFn);
+    if (r === 'retry') break;
+    rest.shift();
+  }
+  return rest;
+}
+
+/**
+ * app.js の label() の末尾から呼ぶ 1 本。順に、URL 無し → 何もしない／同意オフ → 何もしない／検査に通らない → 何もしない／
+ * 送る（キューに溜まっていた分も）。画面には何も出さない（失敗しても toast を出さず、静かに次回へ）。
+ * 戻り値はテスト用: 'no-url' | 'off' | 'invalid' | 'sent' | 'queued'。
+ */
+export async function maybeCollect(url, input, { ls = storage(), fetchFn = globalThis.fetch } = {}) {
+  if (!url) return 'no-url';
+  if (!isEnabled(ls)) return 'off';
+  const p = buildPayload(input);
+  if (!validate(p).ok) return 'invalid';
+  const queue = pushQueue(loadQueue(ls), p);
+  saveQueue(queue, ls); // 先に置いてから送る（送っている最中にページが閉じても次回に残る）
+  const rest = await flush(url, queue, fetchFn);
+  saveQueue(rest, ls);
+  return rest.some(x => x.id === p.id) ? 'queued' : 'sent';
+}
+
+/** 起動時に、前に送れなかった分を送り直す（URL 無し・同意オフなら何もしない）。戻り値は残った件数 */
+export async function resendQueued(url, { ls = storage(), fetchFn = globalThis.fetch } = {}) {
+  if (!url || !isEnabled(ls)) return 0;
+  const queue = loadQueue(ls);
+  if (!queue.length) return 0;
+  const rest = await flush(url, queue, fetchFn);
+  saveQueue(rest, ls);
+  return rest.length;
 }

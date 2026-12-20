@@ -8,12 +8,15 @@ import { loadConfig as loadRecsConfig, links as recLinks, DISCLOSURE } from './r
 import { mascotSvg } from './mascot.js';
 import { DogCheck, isEnabled as dogcheckEnabled, setEnabled as setDogcheckEnabled, applyUrlParam as dogcheckUrlParam } from './dogcheck.js';
 import { utteranceOptions } from './voice.js';
+import { loadConfig as loadCollectConfig, maybeCollect, resendQueued } from './collect.js';
+import { APP_VERSION } from './version.js';
 
 const $ = id => document.getElementById(id);
 let samples = loadSamples();
-let current = null;        // {f, pred, source}
+let current = null;        // {f, pred, source, scores, second, dog?, notDog?}
 let last = null;           // 直近の判定（シェア用）{f, pred, conf, quote}
 let recsCfg = null;        // affiliate.json（無ければ null）
+let collectUrl = null;     // collect.json の送信先 URL（空のまま＝null。null なら「判定の改善に協力」は送信もトグルも無い。plan #25 順番 3）
 let listener = null;
 let lastMicAt = 0;
 let lastStageIndex = -1;
@@ -135,7 +138,7 @@ function showResult(a, source) {
   $('predConf').innerHTML = `たぶん ${Math.round(s[c.k] * 100)}%（推測です）<span class="lvl ${lvl.cls}">自信 ${lvl.label}</span>`;
   $('quote').textContent = c.line(dog, owner);
   renderWhy(explain(a.feats, c.k, samples), continuedNote(a));
-  current = { f: a.feats, pred: c.k, source };
+  current = { f: a.feats, pred: c.k, source, scores: s, second: !!a.secondStage };
   last = { f: a.feats, pred: c.k, conf: s[c.k], quote: c.line(dog, owner) };
   $('sharebox').hidden = true; $('recs').hidden = true;
   renderChoices(c.k); $('answer').classList.add('on');
@@ -160,6 +163,7 @@ function label(k) {
   if (!current) return;
   // 「犬の声ではないかも」と薄くした判定でも、飼い主が教えたらその時点で犬の声として扱う（吠え回数に戻し、通常どおり保存）
   if (current.notDog) { clearNotDog(); if (current.source === 'mic') { micBarks++; renderMicState(); } }
+  const taught = current, nSamples = samples.length; // 判定したときに覚えていた件数（この 1 件を足す前）
   samples.push({ t: Date.now(), label: k, pred: current.pred, f: current.f, src: current.source });
   saveSamples(samples);
   $('answer').classList.remove('on');
@@ -167,6 +171,8 @@ function label(k) {
   renderGrowth(); renderHist(); // 段階が上がったときはこちらのトーストが勝つ
   current = null;
   renderRecs(k);
+  // 「判定の改善に協力する（任意）」: collect.json に URL が無い（いまの公開ページ）か同意オフなら何もしない。音声は渡していない（feats の数字だけ）
+  maybeCollect(collectUrl, { feats: taught.f, label: k, pred: taught.pred, scores: taught.scores, src: taught.source, secondStage: taught.second, dog: taught.dog?.dog, nSamples, app: APP_VERSION, dev: null }).catch(() => {});
 }
 
 // ---------- 気持ち別おすすめ（affiliate.json に ID があるときだけ） ----------
@@ -381,9 +387,10 @@ dogcheckUrlParam(location.search); // ?dogcheck=on / off（URL を送るだけ�
 $('dogcheckToggle').addEventListener('change', e => toggleDogCheck(e.target.checked));
 draw(null); renderBars(null); renderGrowth(); renderHist(); renderNotes(); setMicUI(false); renderDogcheckState();
 loadRecsConfig().then(c => { recsCfg = c; });
+loadCollectConfig().then(u => { collectUrl = u; if (u) resendQueued(u).catch(() => {}); }); // URL が空（いまの公開ページ）なら null で終わり
 
 // PWA
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('sw', e)));
 }
-window.__wl = { get samples() { return samples; }, analyzeSamples, analyzeMicCluster, onMicCluster, predict, setRecsConfig(c) { recsCfg = c; }, get dogcheck() { return dogcheck; }, get micBarks() { return micBarks; } }; // テスト用フック
+window.__wl = { get samples() { return samples; }, analyzeSamples, analyzeMicCluster, onMicCluster, predict, setRecsConfig(c) { recsCfg = c; }, setCollectUrl(u) { collectUrl = u; }, get dogcheck() { return dogcheck; }, get micBarks() { return micBarks; } }; // テスト用フック
