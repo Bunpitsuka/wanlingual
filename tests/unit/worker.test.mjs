@@ -203,3 +203,31 @@ test('worker: 知らないパスは 404、メソッド違いは 405、toCsv は�
   assert.equal(csv.split('\r\n')[1], '"a,b","say ""hi""","x\ny",,wl-v20,alarm,,mic,0,0.5,,4,0.1,0.4,600,1500,0.3,0.2,1.2,');
   assert.equal(FEAT_KEYS.length, 8);
 });
+
+test('worker: wrangler.toml の雛形は index.mjs・README と合い、ID・合言葉は空（まだデプロイできない形）', () => {
+  const dir = new URL('../../worker/', import.meta.url);
+  const toml = readFileSync(new URL('wrangler.toml', dir), 'utf8');
+  // 1 行 1 項目の素朴な読み（key = value、[section] / [[section]]。コメントは捨てる）。wrangler は要らない
+  const conf = {}; let sec = '';
+  for (const raw of toml.split('\n')) {
+    const line = raw.replace(/\s+#.*$/, '').trim();
+    if (!line || line.startsWith('#')) continue;
+    const s = line.match(/^\[\[?([\w.]+)\]\]?$/);
+    if (s) { sec = s[1]; continue; }
+    const kv = line.match(/^(\w+)\s*=\s*(.+)$/);
+    assert.ok(kv, `読めない行: ${raw}`);
+    const v = kv[2].trim();
+    conf[(sec ? sec + '.' : '') + kv[1]] = v === 'true' ? true : v === 'false' ? false : v.replace(/^"(.*)"$/, '$1');
+  }
+  const index = readFileSync(new URL('index.mjs', dir), 'utf8');
+  const readme = readFileSync(new URL('README.md', dir), 'utf8');
+  assert.equal(conf.main, 'index.mjs');
+  assert.ok(/\benv\.DB\b/.test(index) && conf['d1_databases.binding'] === 'DB', 'binding は index.mjs の env.DB と同じ名前');
+  assert.equal(conf['d1_databases.database_id'], '', 'database_id は空（社長が d1 create してから書く）');
+  assert.ok(readme.includes(`d1 create ${conf['d1_databases.database_name']}`), 'database_name は README の d1 create と同じ');
+  assert.match(conf.compatibility_date, /^20\d\d-\d\d-\d\d$/);
+  assert.ok(conf.compatibility_date <= new Date().toISOString().slice(0, 10), 'compatibility_date は未来の日付にしない');
+  assert.equal(conf['observability.enabled'], false, 'ログは残さない');
+  for (const k of ['account_id', 'EXPORT_TOKEN', 'vars.EXPORT_TOKEN', 'route', 'routes']) assert.ok(!(k in conf), `${k} は書かない`);
+  assert.ok(!/EXPORT_TOKEN\s*=/.test(toml), '合言葉の値は toml に入れない（wrangler secret put）');
+});

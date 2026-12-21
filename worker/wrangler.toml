@@ -1,0 +1,21 @@
+# worker/wrangler.toml — 収集バックエンド（案 A: Cloudflare Workers + D1）の設定の雛形（docs/backend-design.md 8 節の 2）。
+#
+# 2026-12-22 時点: **デプロイしていない**。database_id が空のままなので `wrangler deploy` は通らない（それが意図。
+# 置き場所が案 A に決まり、社長が `npx wrangler d1 create wanlingual` をしてから ID を書く＝ worker/README.md の 5 手）。
+# このファイルに書かないもの: アカウント ID、CSV の合言葉 EXPORT_TOKEN（`npx wrangler secret put EXPORT_TOKEN`）、
+# 公開ページの URL（index.mjs の ALLOWED_ORIGIN に固定）。
+# コマンドは `cd worker` してから（main と schema.sql のパスはこのファイルの場所から見たもの）。
+
+name = "wanlingual-collect"
+main = "index.mjs"                 # ../app/js/collect.js の相対 import は wrangler（esbuild）が 1 本にまとめる
+compatibility_date = "2026-11-01"
+workers_dev = true                 # *.workers.dev の URL をもらう（独自ドメインは要らない）。出てきた URL を app/collect.json の url に入れる
+send_metrics = false               # wrangler の利用統計を Cloudflare に送らない
+
+[[d1_databases]]
+binding = "DB"                     # index.mjs の env.DB（単体テストで一致を固定）
+database_name = "wanlingual"       # README の `d1 create wanlingual` と同じ名前
+database_id = ""                   # ← `npx wrangler d1 create wanlingual` の出力の database_id を貼る（社長）
+
+[observability]
+enabled = false                    # Workers Logs を残さない（IP が Cloudflare 側のログに残るのを避ける。設計書 2 節「送らないもの」の流儀）

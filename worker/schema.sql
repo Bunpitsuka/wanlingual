@@ -1,6 +1,6 @@
 -- worker/schema.sql — 収集バックエンド（案 A）の D1 テーブル（docs/backend-design.md 5 節と同じ）。
 -- IP・User-Agent・Cookie の列は作らない。音声の列も無い（特徴量 8 つと正解・判定だけ）。
--- 適用（社長の手、アカウントができてから）: npx wrangler d1 execute wanlingual --file=worker/schema.sql
+-- 適用（社長の手、アカウントができてから）: cd worker && npx wrangler d1 execute wanlingual --remote --file=schema.sql
 CREATE TABLE IF NOT EXISTS samples (
   id        TEXT PRIMARY KEY,          -- 端末が作った UUID（重複は 409）
   dev       TEXT,                      -- 端末 ID（社長の判断で NULL 固定も可）

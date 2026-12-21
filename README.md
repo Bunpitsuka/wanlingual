@@ -58,7 +58,8 @@ tests/
                      2026-12-15: howl の始まりを 1.0 秒に寄せた C′ を同じ表に並べ、yamnet-check.mjs が FSD50K の長い声の単位に YAMNet の犬らしさ・上位クラスを添える
 worker/              収集バックエンド（案 A: Cloudflare Workers + D1）の試作。**デプロイしていない**（置き場所は社長の判断）。index.mjs の handle() が
                      POST/DELETE /v1/samples・GET /v1/export（CSV、token）・GET /v1/stats（的中率など公開してよい数字だけ）を返す。検査は app/js/collect.js と同じ validate()。
-                     保存先は配列（テスト）か D1。schema.sql はテーブル、README.md は社長の 5 手。単体テスト tests/unit/worker.test.mjs（wrangler もアカウントも不要）
+                     保存先は配列（テスト）か D1。schema.sql はテーブル、wrangler.toml は設定の雛形（database_id は空欄）、README.md は社長の 5 手。
+                     単体テスト tests/unit/worker.test.mjs（wrangler もアカウントも不要）
 tools/og-image.mjs   OGP 画像（app/icons/og.png）の生成。mascot.js の絵と本体の色・フォントで HTML を組み、Playwright の Chromium で撮る
 tools/screenshots.mjs  docs/screenshots/ を E2E の絵（tests/e2e/screenshots/）から更新する（`npm run test:e2e && npm run shots`）
 tools/mfcc-bench.mjs   plan #13 の下調べ: ライブラリ無しの自前 MFCC（13 次元）の手順と、1 秒あたりの処理時間の計測（`node tools/mfcc-bench.mjs`。本体には入れていない。
