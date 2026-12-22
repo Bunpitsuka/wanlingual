@@ -79,6 +79,23 @@ test('無音ファイルは「？」で記録しない', async ({ page }) => {
   await expect(page.locator('#why')).toBeHidden(); // 鳴き声が無ければ「なぜ」も出ない
 });
 
+test('鳴きっぱなしの録音ファイル（音は大きいが切れ目が無い）は「？」と「切れ目が見つかりません」の一言。記録しない（2026-12-23）', async ({ page }) => {
+  // 2 段目は録音ファイルには掛けない（plan #13b 設計メモ 9 (f)）ので、塊いっぱいに声が続く WAV は 0 回。「近くで、大きめに」では当たらないので文を分けた
+  const sr = 48000, sec = 1.6, total = Math.round(sec * sr), pcm = Buffer.alloc(total * 2);
+  let seed = 2; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - 0.5; };
+  for (let i = 0; i < total; i++) pcm.writeInt16LE(Math.round(32767 * (0.3 * (0.8 + 0.2 * Math.sin(2 * Math.PI * 0.7 * i / sr)) * Math.sin(2 * Math.PI * 400 * i / sr) + 0.002 * rnd())), i * 2);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(sr, 24); h.writeUInt32LE(sr * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+  await page.locator('#file').setInputFiles({ name: 'continuous.wav', mimeType: 'audio/wav', buffer: Buffer.concat([h, pcm]) });
+  await expect(page.locator('#predBig')).toHaveText('？', { timeout: 15000 });
+  await expect(page.locator('#status')).toContainText('切れ目が見つかりません');
+  await expect(page.locator('#status')).not.toContainText('近く');
+  await expect(page.locator('#answer')).not.toHaveClass(/on/);
+  await expect(page.locator('#why')).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('wanlingual.samples.v1'))).toBeNull();
+});
+
 test('5回教えると「子犬」になる', async ({ page }) => {
   for (let i = 0; i < 5; i++) {
     await page.locator('#file').setInputFiles(fx(i % 2 ? 'howl.wav' : 'bark4.wav'));
@@ -506,6 +523,8 @@ test.describe('犬の声チェック（既定オフ）', () => {
     // 説明文に「くんくん・息は落ちやすい → 教えれば覚える」の一言がある（2026-11-19）
     await expect(page.locator('#settings .switch .text small')).toContainText('くんくん');
     await expect(page.locator('#settings .switch .text small')).toContainText('教えれば覚えます');
+    // 屋外・騒音の中では本物の吠えも薄くなり得る、の一言（docs/accuracy.md 12-10 (viii)、2026-12-23）
+    await expect(page.locator('#settings .switch .text small')).toContainText('本物の吠えも');
 
     // 監視を始めてから、トグルでオンにする → その場で読み込みが始まる
     await page.locator('#micBtn').click();

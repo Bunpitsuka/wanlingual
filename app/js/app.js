@@ -1,6 +1,6 @@
 // app.js — 画面の配線。解析は features.js、判定は classify.js、保存は store.js、マイクは mic.js。
 import { analyzeSamples, mixdown } from './features.js';
-import { CATS, CAT, predict, top, growth, tally, explain, continuedNote } from './classify.js';
+import { CATS, CAT, predict, top, growth, tally, explain, continuedNote, noBarkHint } from './classify.js';
 import { loadSamples, saveSamples, loadDogName, saveDogName, loadOwnerName, saveOwnerName, exportJSON, importJSON } from './store.js';
 import { Listener, platformNotes } from './mic.js';
 import { share } from './share.js';
@@ -155,7 +155,7 @@ async function runFile(file) {
     const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC();
     const buf = await ac.decodeAudioData(ab); ac.close?.();
     const a = analyzeSamples(mixdown(buf), buf.sampleRate);
-    st.textContent = showResult(a, 'file') ? '' : 'もう少し近くで、大きめに録ってみてください。';
+    st.textContent = showResult(a, 'file') ? '' : noBarkHint(a); // 0 回のとき: 小さい → 近くで、音は大きいのに切れ目が無い → 鳴きっぱなしの録音はまだ読めない（2026-12-23）
   } catch (err) { console.error(err); st.textContent = 'このファイルを読み込めませんでした。m4a / mp3 / wav の録音を試してください。'; }
 }
 

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as features from '../../app/js/features.js';
 import { analyzeSamples } from '../../app/js/features.js';
-import { rules, predict, knn, neighbors, growth, tally, explain, terms, WEIGHTS, CATS, continuedNote } from '../../app/js/classify.js';
+import { rules, predict, knn, neighbors, growth, tally, explain, terms, WEIGHTS, CATS, continuedNote, noBarkHint, NO_BARK_QUIET, NO_BARK_CONTINUOUS } from '../../app/js/classify.js';
 
 function wav(path) {
   const b = readFileSync(new URL(path, import.meta.url));
@@ -306,4 +306,27 @@ test('continuedNote（2 段目の一言、表示だけ）: 2 段目で拾った�
   // 判定の「なぜ」（explain）は 2 段目かどうかで変わらない（数字は同じ特徴量から）
   const k = Object.entries(rules(b.feats)).sort((p, q) => q[1] - p[1])[0][0];
   assert.deepEqual(explain(b.feats, k, []), explain({ ...b.feats }, k, []));
+});
+
+test('noBarkHint（録音ファイルで 0 回のときの一言、表示だけ）: 音は大きいのに しきい値 がピークに迫る鳴きっぱなしは「切れ目が見つかりません」、無音・小さい音は従来どおり「近くで」、声があれば null', () => {
+  // 鳴きっぱなし（塊いっぱいに声が続く合成音、ピーク −14 dBFS 前後）: 録音ファイルの既定の しきい値 でも 0 回で、しきい値 ≥ ピーク
+  const cont = analyzeSamples(longVoice(), SR2);
+  assert.equal(cont.feats.n, 0);
+  assert.ok(cont.peak >= 0.02 && cont.thr >= cont.peak * 0.7, `peak ${cont.peak} thr ${cont.thr}`);
+  assert.equal(noBarkHint(cont), NO_BARK_CONTINUOUS);
+  assert.match(NO_BARK_CONTINUOUS, /切れ目が見つかりません/);
+  // 無音: ピークが小さいので「近くで」（E2E の無音ファイルの確認「近く」もこの文）
+  const sil = analyzeSamples(wav('../fixtures/silence.wav').x, 44100);
+  assert.equal(sil.feats.n, 0);
+  assert.equal(noBarkHint(sil), NO_BARK_QUIET);
+  assert.match(NO_BARK_QUIET, /近く/);
+  // 小さすぎる鳴きっぱなし（ピーク −46 dBFS 以下）は「大きめに録って」が正しい側
+  const faint = analyzeSamples(longVoice({ amp: 0.005 }), SR2);
+  assert.equal(faint.feats.n, 0);
+  assert.ok(faint.peak < 0.02);
+  assert.equal(noBarkHint(faint), NO_BARK_QUIET);
+  // 声があれば null（fixtures 3 本）。2 段目で拾えた塊も null
+  for (const name of ['bark4', 'howl', 'mic10s']) { const { x, sr } = wav(`../fixtures/${name}.wav`); assert.equal(noBarkHint(analyzeSamples(x, sr)), null, name); }
+  assert.equal(noBarkHint(analyzeSamples(longVoice(), SR2, { secondStage: true })), null);
+  assert.equal(noBarkHint(null), null);
 });

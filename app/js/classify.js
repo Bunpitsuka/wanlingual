@@ -87,6 +87,19 @@ export function continuedNote(a) {
   return `声が続いていました（${longest.toFixed(1)}秒）。切れ目が無かったので、区切りをゆるめて見ています`;
 }
 
+/** 録音ファイルで声が 1 回も拾えなかったときの一言（2026-12-23。表示だけで判定の数字は変えない）。
+ * 「2 段目」はマイクの塊にだけ掛けて録音ファイルには掛けない（plan #13b 設計メモ 9 (f)）ので、鳴きっぱなし・遠吠えのように
+ * 声が切れ目なく続く録音は、音が大きくても しきい値（静かな 20% 点 × 4）がピークに迫って 0 回になる（`docs/accuracy.md` 12-09・12-10 の既知の弱点）。
+ * その形（ピークが −34 dBFS 以上あり、しきい値がピークの 3 dB 以内）なら「切れ目が見つかりません」と伝え、
+ * それ以外（小さい・無音）は従来どおり「もう少し近くで」。a は analyzeSamples() の戻り値（feats・peak・thr）。声があれば null。 */
+export const NO_BARK_QUIET = 'もう少し近くで、大きめに録ってみてください。';
+export const NO_BARK_CONTINUOUS = '音は入っていますが、声の切れ目が見つかりません。鳴きっぱなし・遠吠えのように声が続く録音はまだ読めないことがあります。短い吠えが何回か入った録音を試してください。';
+export function noBarkHint(a) {
+  if (!a || !a.feats || a.feats.n > 0) return null;
+  const peak = a.peak || 0, thr = a.thr || 0;
+  return peak >= 0.02 && thr >= peak * 0.7 ? NO_BARK_CONTINUOUS : NO_BARK_QUIET;
+}
+
 export function explain(f, k, samples, max = 3) {
   if (!f || !WEIGHTS[k]) return [];
   const t = terms(f);
