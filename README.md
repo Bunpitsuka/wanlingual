@@ -57,6 +57,8 @@ tests/
                      howlrule.mjs は「遠吠え が 威嚇 に落ちる」件の直し案 A／B／C（「とても長い 1 声」howl を さみしい に足す／威嚇 の lowP を弱める）を机上で当てて、
                      種類ごとに「ルール 1 位が変わる単位の数」と長い声の一覧を Summary に出す（plan #13b 設計メモ 10、2026-12-14。本体には入れていない）。
                      2026-12-15: howl の始まりを 1.0 秒に寄せた C′ を同じ表に並べ、yamnet-check.mjs が FSD50K の長い声の単位に YAMNet の犬らしさ・上位クラスを添える
+                     resample.mjs は検証用のサンプリング周波数の変換（窓付き sinc、純粋関数。2026-12-24）。fixtures・ESC-50 の 44.1 kHz をスマホの 48 kHz に上げて本体の数字が同じ帯かを
+                     単体テスト（features.test.mjs「サンプリング周波数」）で固定するのに使う。本体の resampleTo16k（YAMNet 用の荒い変換）とは別
 worker/              収集バックエンド（案 A: Cloudflare Workers + D1）の試作。**デプロイしていない**（置き場所は社長の判断）。index.mjs の handle() が
                      POST/DELETE /v1/samples・GET /v1/export（CSV、token）・GET /v1/stats（的中率など公開してよい数字だけ）を返す。検査は app/js/collect.js と同じ validate()。
                      保存先は配列（テスト）か D1。schema.sql はテーブル、wrangler.toml は設定の雛形（database_id は空欄）、README.md は社長の 5 手。

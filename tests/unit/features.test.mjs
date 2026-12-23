@@ -46,6 +46,32 @@ test('pitch(): ローパスしたノイズ（うなり の自己相関の真似�
   }
 });
 
+test('サンプリング周波数: 44.1 kHz の fixtures を 48 kHz（スマホの AudioContext の既定）に上げても、回数・長さ・間隔・f0・lvlDrop・ルールの 6 つの数字と 1 位が同じ帯（2026-12-24）', async () => {
+  // fixtures・ESC-50 は 44.1 kHz だが、Android・近年の iPhone の AudioContext は 48 kHz。features.js の窓は「サンプル数」固定（frame 1024 / hop 256 / pitch 2048）なので
+  // sr で時間の幅が 8% 変わる。本物の吠え（ESC-50 40 本）では f0 中央値 1.9%・cent 0.4%・回数 71/72 塊が同じ、1 位が変わる塊は 70 中 6（うち 4 は接戦）＝ docs/accuracy.md 2026-12-24。
+  // ここは合成音 3 本で「同じ帯」を固定する（数字が動く直しを入れたら、ここも一緒に見直す）。
+  const { resample } = await import('../lab/resample.mjs');
+  const TO = 48000;
+  for (const name of ['bark4', 'howl', 'mic10s']) {
+    const { x, sr } = wav(`../fixtures/${name}.wav`);
+    assert.equal(sr, 44100, name);
+    const opts = name === 'mic10s' ? { thrAbs: 0.01 } : {};
+    const a = analyzeSamples(x, sr, opts), b = analyzeSamples(resample(x, sr, TO), TO, opts);
+    const fa = a.feats, fb = b.feats;
+    assert.equal(fb.n, fa.n, name + ': 回数');
+    assert.ok(Math.abs(fb.dur / fa.dur - 1) < 0.05, `${name}: dur ${fa.dur} → ${fb.dur}`);
+    if (fa.n >= 2) assert.ok(Math.abs(fb.gap / fa.gap - 1) < 0.03, `${name}: gap ${fa.gap} → ${fb.gap}`);
+    assert.ok(Math.abs(fb.f0 / fa.f0 - 1) < 0.02, `${name}: f0 ${fa.f0} → ${fb.f0}`);
+    assert.ok(Math.abs(fb.cent / fa.cent - 1) < 0.05, `${name}: cent ${fa.cent} → ${fb.cent}`);
+    assert.ok(Math.abs(fb.lvlDrop - fa.lvlDrop) < 0.2, `${name}: lvlDrop ${fa.lvlDrop} → ${fb.lvlDrop}`);
+    assert.ok(Math.abs(b.peak / a.peak - 1) < 0.03, `${name}: peak ${a.peak} → ${b.peak}`);
+    const ra = rules(fa), rb = rules(fb);
+    const top = r => Object.entries(r).sort((p, q) => q[1] - p[1])[0][0];
+    assert.equal(top(rb), top(ra), name + ': ルール 1 位');
+    for (const { k } of CATS) assert.ok(Math.abs(rb[k] - ra[k]) < 0.015, `${name}: ${k} ${ra[k]} → ${rb[k]}`);
+  }
+});
+
 test('長い1声: 1回・長い', () => {
   const { x, sr } = wav('../fixtures/howl.wav');
   const a = analyzeSamples(x, sr);
