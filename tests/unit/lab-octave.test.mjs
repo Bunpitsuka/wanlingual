@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pitch, analyzeSamples } from '../../app/js/features.js';
-import { alignOctaves, medianHigh, pitchShortLag, eventF0Variants, octaveOfCluster, octaveCompare, octaveReport, VARIANTS } from '../lab/octave.mjs';
+import { alignOctaves, medianHigh, pitchPair, pitchShortLag, eventF0Variants, octaveOfCluster, octaveCompare, octaveReport, VARIANTS } from '../lab/octave.mjs';
 
 const SR = 44100, WIN = 2048;
 function wav(path) {
@@ -46,6 +46,9 @@ test('pitchShortLag: 2 倍の周期が少し勝つ音（400 Hz に 200 Hz を 15
   assert.equal(pitchShortLag(new Float32Array(WIN), SR), 0);
   // ratio を 1 にすれば「最大の局所最大」＝本体と同じ
   near(pitchShortLag(x, SR, { ratio: 1 }), pitch(x, SR), 0.001, 'ratio 1');
+  // pitchPair の base は本体 pitch() と同じ値（自己相関 1 回で両方を出す）
+  for (const s of [x, pure]) { const p = pitchPair(s, SR); assert.equal(p.base, pitch(s, SR)); assert.equal(p.short, pitchShortLag(s, SR)); }
+  assert.deepEqual(pitchPair(new Float32Array(WIN), SR), { base: 0, short: 0 });
 });
 
 test('eventF0Variants: base は本体と同じ中央値（偶数個なら平均）、A／A′／B／C はそれぞれの決め方。pick が 1 つなら全部同じ', () => {

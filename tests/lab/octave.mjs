@@ -13,12 +13,13 @@
 //
 //   alignOctaves(f0s, { prefer })      → そろえた配列（A は 'majority'、A′ は 'high'）
 //   medianHigh(a)                     → 偶数個なら大きい方の中央値（B）
-//   pitchShortLag(seg, sr, { ratio }) → C の pitch()（探索範囲・正規化・0 を切るまで探さない・局所最大・0.3 のしきい値・放物線補間は本体と同じ）
+//   pitchPair(seg, sr, { ratio })     → { base, short } 自己相関 1 回で、本体 pitch() と同じ値（base）と C の値（short）の両方
+//   pitchShortLag(seg, sr, { ratio }) → C の pitch()（探索範囲・正規化・0 を切るまで探さない・局所最大・0.3 のしきい値・放物線補間は本体と同じ）＝ pitchPair().short
 //   eventF0Variants(f0s, f0sC)        → { base, A, 'A′', B, C } 声 1 回の f0（f0s は本体 pitch() の有効な pick、f0sC は pitchShortLag() の有効な pick）
 //   octaveOfCluster(x, sr, opts)      → 塊 1 つに本体と同じ analyzeSamples() を掛け、声ごとの picks を同じ手順で選び直して各案の f0 と、f0 だけ差し替えた rules() の 1 位
 //   octaveCompare(x, sr, opts)        → { at: 元の sr, up: もう一方の sr（44.1 なら 48、48 なら 44.1）に resample.mjs で変えたもの, to }
 //   octaveReport(groups)              → Markdown（案ごとに「元の sr で 1 位が base から変わる塊」「f0 中央値」「sr を変えて 1 位が変わる塊（うち接戦以外）」と、1 位が動いた塊の一覧）
-import { pitch, analyzeSamples } from '../../app/js/features.js';
+import { analyzeSamples } from '../../app/js/features.js';
 import { rules, top, CAT } from '../../app/js/classify.js';
 import { resample } from './resample.mjs';
 
@@ -59,14 +60,15 @@ export function alignOctaves(f0s, { tol = OCTAVE_TOL, prefer = 'majority' } = {}
 }
 
 /**
- * C: 本体 pitch() と同じ手順（重なりで正規化した自己相関、最初に 0 を切る lag までは探さない、局所最大だけ、best ≤ 0.3 なら 0、放物線補間）で、
- * 「最大の局所最大」ではなく「best × ratio 以上の局所最大のうち最も短い lag（＝最も高い f0）」を取る。
+ * 本体 pitch() と同じ手順（重なりで正規化した自己相関、最初に 0 を切る lag までは探さない、局所最大だけ、best ≤ 0.3 なら 0、放物線補間）を 1 回だけ回して、
+ * base（「最大の局所最大」＝本体 pitch() と同じ値）と short（C: 「best × ratio 以上の局所最大のうち最も短い lag」＝最も高い f0）の両方を返す。
+ * 自己相関（1 pick に 2048 点 × 460 ラグ）が重いので、lab-yamnet の run では 2 回回さずこれで 1 回にする（2026-12-25 の run で features-check が 24 → 106 秒になったため）。
  */
-export function pitchShortLag(seg, sr, { ratio = 0.9 } = {}) {
+export function pitchPair(seg, sr, { ratio = 0.9 } = {}) {
   const N = seg.length;
   let e = 0;
   for (let i = 0; i < N; i++) e += seg[i] * seg[i];
-  if (e < 1e-6) return 0;
+  if (e < 1e-6) return { base: 0, short: 0 };
   const minL = Math.floor(sr / 1400), maxL = Math.floor(sr / 90);
   const ac = new Float32Array(maxL + 2);
   ac[0] = 1;
@@ -77,19 +79,20 @@ export function pitchShortLag(seg, sr, { ratio = 0.9 } = {}) {
   }
   let zero = -1;
   for (let L = 1; L <= maxL; L++) if (ac[L] <= 0) { zero = L; break; }
-  if (zero < 0) return 0;
+  if (zero < 0) return { base: 0, short: 0 };
   const cands = [];
-  let best = 0;
+  let best = 0, bl = 0;
   for (let L = Math.max(minL, zero + 1); L <= maxL; L++) {
-    if (ac[L] > ac[L - 1] && ac[L] >= ac[L + 1]) { cands.push(L); if (ac[L] > best) best = ac[L]; }
+    if (ac[L] > ac[L - 1] && ac[L] >= ac[L + 1]) { cands.push(L); if (ac[L] > best) { best = ac[L]; bl = L; } }
   }
-  if (!cands.length || best <= 0.3) return 0;
-  const bl = cands.find(L => ac[L] >= best * ratio); // cands は lag の昇順なので最初に見つかるものが最短
-  const a = ac[bl - 1], b = ac[bl], c = ac[bl + 1];
-  const den = a - 2 * b + c;
-  const delta = den !== 0 ? 0.5 * (a - c) / den : 0;
-  return sr / (bl + Math.max(-0.5, Math.min(0.5, delta)));
+  if (!bl || best <= 0.3) return { base: 0, short: 0 };
+  const at = L => { const a = ac[L - 1], b = ac[L], c = ac[L + 1]; const den = a - 2 * b + c; const delta = den !== 0 ? 0.5 * (a - c) / den : 0; return sr / (L + Math.max(-0.5, Math.min(0.5, delta))); };
+  const sl = cands.find(L => ac[L] >= best * ratio); // cands は lag の昇順なので最初に見つかるものが最短
+  return { base: at(bl), short: at(sl) };
 }
+
+/** C の pitch()。本体 pitch() と同じ手順で「best × ratio 以上の局所最大のうち最も短い lag」を取る（pitchPair().short） */
+export function pitchShortLag(seg, sr, opts = {}) { return pitchPair(seg, sr, opts).short; }
 
 /** 声 1 回の f0 を各案で。f0s は本体 pitch() の有効な pick（> 0）、f0sC は pitchShortLag() の有効な pick。base は本体と同じ中央値 */
 export function eventF0Variants(f0s, f0sC) {
@@ -117,8 +120,9 @@ export function octaveOfCluster(x, sr, opts = {}, { frame = 1024, hop = 256, win
     for (const f of picks.slice(0, 6)) {
       const o = Math.max(0, Math.min(f * hop - win / 4, n - win));
       const seg = x.subarray(o, o + win);
-      const p = pitch(seg, sr); if (p > 0) f0s.push(p);
-      const q = pitchShortLag(seg, sr); if (q > 0) f0sC.push(q);
+      const { base, short } = pitchPair(seg, sr); // base は本体 pitch() と同じ値（単体テストで events[].f0 と 0.1 Hz 以内に固定）
+      if (base > 0) f0s.push(base);
+      if (short > 0) f0sC.push(short);
     }
     return { picks: f0s.map(v => Math.round(v)), picksC: f0sC.map(v => Math.round(v)), f0: eventF0Variants(f0s, f0sC) };
   });
