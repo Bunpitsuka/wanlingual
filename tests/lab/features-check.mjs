@@ -20,6 +20,7 @@ import { toneOfEvents, growlReport } from './growl.mjs';
 import { fsd50kKind, fsd50kFeatureReport } from './fsd50k.mjs';
 import { secondStage, thrCapReport } from './thrcap.mjs';
 import { howlRuleReport } from './howlrule.mjs';
+import { octaveCompare, octaveReport } from './octave.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 2026-11-26: Dog play pant の切り出し（playpant-check.mjs が置く）は別に数えて別の表に出す（ESC-50・CC0 の集計・要点 3 行・features-result.json は変えない）
@@ -49,7 +50,9 @@ const analyze = d => {
     const cf = ca.feats, cr = cf.n ? rules(cf) : null;
     // cap（2026-12-11、plan #13b 設計メモ 9）: 本体が 0 回の塊を しきい値の「2 段目」（20% 点 × 4 をピーク × 0.5 で頭打ち）で数え直した回数 n2。本体は触っていない
     // gapCv（2026-12-14）: howlrule.mjs が塊の特徴量でルールの直し案を当て直すために持つ（既存の表は読まない）
-    return { start: +c.start.toFixed(3), end: +c.end.toFixed(3), n: cf.n, lvlDrop: +cf.lvlDrop.toFixed(2), dur: +cf.dur.toFixed(3), gap: cf.n >= 2 ? +cf.gap.toFixed(3) : null, gapCv: +cf.gapCv.toFixed(2), f0: Math.round(cf.f0), cent: Math.round(cf.cent), top: cr ? top(cr).k : null, topP: cr ? +Math.max(...Object.values(cr)).toFixed(2) : null, cap: secondStage(sub, sr) };
+    // oct（2026-12-25、plan #13b 設計メモ 8）: 声 1 回の f0 の「オクターブ飛び」の直し案 A／A′／B／C を塊に当て、元の sr ともう一方の sr（44.1 ↔ 48 kHz）で 1 位を比べる材料（octave.mjs）。既存の表は読まない。本体は触っていない
+    const oct = octaveCompare(sub, sr);
+    return { start: +c.start.toFixed(3), end: +c.end.toFixed(3), n: cf.n, lvlDrop: +cf.lvlDrop.toFixed(2), dur: +cf.dur.toFixed(3), gap: cf.n >= 2 ? +cf.gap.toFixed(3) : null, gapCv: +cf.gapCv.toFixed(2), f0: Math.round(cf.f0), cent: Math.round(cf.cent), top: cr ? top(cr).k : null, topP: cr ? +Math.max(...Object.values(cr)).toFixed(2) : null, cap: secondStage(sub, sr), oct: { sr: oct.sr, to: oct.to, at: { ...oct.at, feats: undefined }, up: { ...oct.up, feats: undefined } } };
   });
   // peakDb（2026-11-27）: フレーム RMS のピークを dBFS で。本体の絶対しきい値 0.004 ≒ −48 dBFS の下なら検出器は何も拾えない（くんくん 1/7 の理由を見る列）
   const peakDb = a.peak > 0 ? +(20 * Math.log10(a.peak)).toFixed(1) : -120;
@@ -92,6 +95,15 @@ md += growlReport(ppRows, rows).md; // うなり を拾う数字（ピッチの�
 md += fsd50kFeatureReport(fsdRows, rows); // FSD50K の CC0 の犬 86 本（商用可）を塊ごとに。種類は eval.csv の印、基準 ESC-50 の行つき（2026-12-09。無ければ空）
 md += thrCapReport(rows, ppRows, fsdRows); // しきい値の「2 段目」（20% 点 × 4 をピーク × 0.5 で頭打ち）で拾えるようになる塊と副作用（plan #13b 設計メモ 9、2026-12-11。本体は触っていない）
 md += howlRuleReport(rows, ppRows, fsdRows); // 「遠吠え が 威嚇 に落ちる」件の直し案 A／B／C で 1 位が変わる単位の数（plan #13b 設計メモ 5 の続き、2026-12-14。机上、本体は触っていない）
+// 声 1 回の f0 の「オクターブ飛び」の直し案 A／A′／B／C（plan #13b 設計メモ 8 の 12-24、2026-12-25。机上、本体は触っていない）: 種類ごとに「元の sr で 1 位が変わる塊（副作用）」と「sr を変えて 1 位が変わる塊（狙い）」
+const octItems = list => list.flatMap(r => (r.clusterDrops ?? []).map(c => ({ label: `${r.file.replace(/\.wav$/, '')} @${c.start.toFixed(2)}`, oct: c.oct })));
+md += octaveReport([
+  { name: 'ESC-50 の吠えの塊', items: octItems(rows.filter(r => r.source === 'ESC-50' && r.category === 'dog')) },
+  { name: 'ESC-50 の犬以外の塊', items: octItems(rows.filter(r => r.source === 'ESC-50' && r.category !== 'dog')) },
+  { name: '（参考）CC0 5 本の塊（48 kHz 録り → 44.1 kHz）', items: octItems(rows.filter(r => r.source === 'CC0')) },
+  ...[...new Set(ppRows.map(r => r.category))].map(cat => ({ name: `Dog play pant ${cat}（48 kHz 録り → 44.1 kHz）`, items: octItems(ppRows.filter(r => r.category === cat)) })),
+  ...[...new Set(fsdRows.map(r => r.fsdKind))].map(kind => ({ name: `FSD50K CC0 ${kind ?? '（印なし）'}`, items: octItems(fsdRows.filter(r => r.fsdKind === kind)) })),
+]).md;
 console.log(md);
 fs.mkdirSync(path.join(here, 'out'), { recursive: true });
 fs.writeFileSync(path.join(here, 'out/features-result.json'), JSON.stringify({ at: new Date().toISOString(), rows }, null, 1));
