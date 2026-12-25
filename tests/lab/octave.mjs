@@ -10,9 +10,13 @@
 //   A′ : 同じく そろえるが、いつも「いちばん高い pick の高さ」に寄せる
 //   B  : 有効な pick が偶数個のとき、真ん中 2 値の平均ではなく大きい方（2 値の平均は意味のない数字になるので）
 //   C  : `pitch()` の中で「最大の局所最大」ではなく「best × 0.9 以上の候補のうち最も短い lag」を取る（サブハーモニクス対策の定石。pick ごとに効く）
+//   D  : （2026-12-26、最小版）有効な pick が偶数個で、真ん中 2 値がオクターブの関係（log2 の差が整数 ± 0.15）のときだけ大きい方。それ以外は いま のまま
+//   D′ : （2026-12-26）同じく偶数個で、真ん中 2 値が「おおむね 1 オクターブ以上離れている」（比 ≥ 2^(1−0.15) ≒ 1.8 倍）ときだけ大きい方。
+//        12-24 の [833 221 223 689] の真ん中 2 値 223・689 は 3.09 倍＝1 オクターブと 2 オクターブの間で D の「関係」には入らない（D では直らない）ので、こちらも数える
 //
 //   alignOctaves(f0s, { prefer })      → そろえた配列（A は 'majority'、A′ は 'high'）
 //   medianHigh(a)                     → 偶数個なら大きい方の中央値（B）
+//   medianOctaveAware(a, { mode })    → 偶数個で真ん中 2 値が 'octave'（D）／'far'（D′）のときだけ大きい方、それ以外は普通の中央値
 //   pitchPair(seg, sr, { ratio })     → { base, short } 自己相関 1 回で、本体 pitch() と同じ値（base）と C の値（short）の両方
 //   pitchShortLag(seg, sr, { ratio }) → C の pitch()（探索範囲・正規化・0 を切るまで探さない・局所最大・0.3 のしきい値・放物線補間は本体と同じ）＝ pitchPair().short
 //   eventF0Variants(f0s, f0sC)        → { base, A, 'A′', B, C } 声 1 回の f0（f0s は本体 pitch() の有効な pick、f0sC は pitchShortLag() の有効な pick）
@@ -23,8 +27,8 @@ import { analyzeSamples } from '../../app/js/features.js';
 import { rules, top, CAT } from '../../app/js/classify.js';
 import { resample } from './resample.mjs';
 
-export const VARIANTS = ['base', 'A', 'A′', 'B', 'C'];
-export const VARIANT_LABEL = { base: 'いま（中央値）', A: 'A: オクターブをそろえる（多数派）', 'A′': 'A′: オクターブをそろえる（高い方）', B: 'B: 偶数個なら大きい方', C: 'C: 最短 lag（best × 0.9 以上）' };
+export const VARIANTS = ['base', 'A', 'A′', 'B', 'C', 'D', 'D′'];
+export const VARIANT_LABEL = { base: 'いま（中央値）', A: 'A: オクターブをそろえる（多数派）', 'A′': 'A′: オクターブをそろえる（高い方）', B: 'B: 偶数個なら大きい方', C: 'C: 最短 lag（best × 0.9 以上）', D: 'D: 偶数個で真ん中 2 値がオクターブの関係なら大きい方', 'D′': 'D′: 偶数個で真ん中 2 値が 1.8 倍以上離れていれば大きい方' };
 export const OCTAVE_TOL = 0.15;   // log2 の差がこの範囲なら「オクターブの関係」とみなす（2 倍 ± 11%）
 export const CLOSE_MARGIN = 0.02; // 1 位と 2 位の差がこれ以下なら「接戦」（画面の自信「低め」の帯）
 
@@ -36,6 +40,22 @@ export function medianHigh(a) {
   if (!a.length) return 0;
   const s = Array.from(a).sort((p, q) => p - q);
   return s[s.length >> 1];
+}
+
+/**
+ * D / D′: 偶数個のときだけ真ん中 2 値（lo ≤ hi）を見て、平均が「どちらでもない数字」になる形なら大きい方 hi を取る。それ以外（奇数個、2 値が近い）は普通の中央値＝本体と同じ。
+ * mode 'octave'（D）: log2(hi / lo) が 1 以上の整数 ± tol（1/2・1/4 …の関係）。mode 'far'（D′）: log2(hi / lo) ≥ 1 − tol（おおむね 1 オクターブ以上離れている。整数でなくてもよい）。
+ * 12-24 の実例: [686 184] は log2 = 1.90 で D・D′ とも 686、[833 221 223 689] の真ん中 223・689 は log2 = 1.63 で D は平均 456 のまま・D′ は 689。
+ */
+export function medianOctaveAware(a, { tol = OCTAVE_TOL, mode = 'octave' } = {}) {
+  if (!a.length) return 0;
+  const s = Array.from(a).sort((p, q) => p - q), m = s.length >> 1;
+  if (s.length % 2) return s[m];
+  const lo = s[m - 1], hi = s[m];
+  if (lo <= 0) return hi;
+  const l = Math.log2(hi / lo), k = Math.round(l);
+  const take = mode === 'far' ? l >= 1 - tol : (k >= 1 && Math.abs(l - k) <= tol);
+  return take ? hi : (lo + hi) / 2;
 }
 
 /**
@@ -97,7 +117,7 @@ export function pitchShortLag(seg, sr, opts = {}) { return pitchPair(seg, sr, op
 /** 声 1 回の f0 を各案で。f0s は本体 pitch() の有効な pick（> 0）、f0sC は pitchShortLag() の有効な pick。base は本体と同じ中央値 */
 export function eventF0Variants(f0s, f0sC) {
   const v = Array.from(f0s).filter(f => f > 0), c = Array.from(f0sC ?? []).filter(f => f > 0);
-  return { base: median(v), A: median(alignOctaves(v, { prefer: 'majority' })), 'A′': median(alignOctaves(v, { prefer: 'high' })), B: medianHigh(v), C: median(c) };
+  return { base: median(v), A: median(alignOctaves(v, { prefer: 'majority' })), 'A′': median(alignOctaves(v, { prefer: 'high' })), B: medianHigh(v), C: median(c), D: medianOctaveAware(v, { mode: 'octave' }), 'D′': medianOctaveAware(v, { mode: 'far' }) };
 }
 
 /**
@@ -159,7 +179,7 @@ export function octaveReport(groups) {
   if (!gs.length) return { md: '', result: {} };
   const srs = [...new Set(gs.flatMap(g => g.items.map(it => it.oct.sr)))];
   let md = `### 声 1 回の f0 の「オクターブ飛び」の直し候補（plan #13b 設計メモ 8、2026-12-25。机上、本体は触っていない）\n\n`;
-  md += `塊ごとに本体と同じ \`analyzeSamples()\` を掛け、声 1 回の f0 を「いま（picks の中央値）」と直し案 A／A′／B／C で出し直し、f0 だけ差し替えた \`rules()\` の 1 位を比べる（長さ・間隔・cent は同じ）。`;
+  md += `塊ごとに本体と同じ \`analyzeSamples()\` を掛け、声 1 回の f0 を「いま（picks の中央値）」と直し案 A／A′／B／C／D／D′ で出し直し、f0 だけ差し替えた \`rules()\` の 1 位を比べる（長さ・間隔・cent は同じ）。`;
   md += `「sr を変えて」は元の sr（${srs.map(khz).join('・')}）の塊を \`tests/lab/resample.mjs\` でもう一方（44.1 ↔ 48 kHz）に変えて同じことをしたもの。12-24 の数字（いま）: ESC-50 の吠えの塊 70 中 6 で 1 位が変わり、うち接戦（差 ≤ 2 ポイント）4・オクターブ飛び 2。\n\n`;
   const result = {};
   for (const g of gs) {
@@ -193,7 +213,7 @@ export function octaveReport(groups) {
     }
     md += '\n';
   }
-  md += `- 読み方: 「sr を変えて 1 位が変わる塊」が「いま」より減り、「${srs.map(khz).join('・')} で 1 位が変わる塊」が小さい案が、狙い（1 回だけの塊の f0 がオクターブで飛ばない）に効いて副作用が小さい。接戦（差 ≤ 2 ポイント）はどちらに転んでも不思議がないので「うち接戦ではない」を見る。C は pick ごとに効くので「声の f0 が動く回数」が多めに出る＝吠えの f0 の分布（12-05 の 541 Hz）が上にずれるなら別の副作用。\n`;
-  md += `- 入れるなら、案を 1 つ選んで本体 \`features.js\`（A／A′／B は \`events[].f0\` の 1〜3 行、C は \`pitch()\` の局所最大の選び方）→ fixtures の f0 が同じか単体テストで固定 → E2E → sw の VERSION。正解ラベルとは独立に直せる種類（12-24）。\n`;
+  md += `- 読み方: 「sr を変えて 1 位が変わる塊」が「いま」より減り、「${srs.map(khz).join('・')} で 1 位が変わる塊」が小さい案が、狙い（1 回だけの塊の f0 がオクターブで飛ばない）に効いて副作用が小さい。接戦（差 ≤ 2 ポイント）はどちらに転んでも不思議がないので「うち接戦ではない」を見る。C は pick ごとに効くので「声の f0 が動く回数」が多めに出る＝吠えの f0 の分布（12-05 の 541 Hz）が上にずれるなら別の副作用。D／D′（12-26）は偶数個の真ん中 2 値が割れた声だけを動かす最小版なので「声の f0 が動く回数」が 1〜2% に収まるかを見る（A′・C は 13%。12-25 の run で A′ は吠え以外も全体に持ち上げたので保留）。ただし 12-26 のこの作業環境の結果では、D／D′ は 44.1 kHz の「どちらでもない平均」は直すが 44.1 ↔ 48 kHz の飛びは減らない＝もう一方の sr では pick が奇数個（[694 184 184]）になって中央値が低い方に落ちるので、偶数個のときだけ直しても飛びは残る。\n`;
+  md += `- 入れるなら、案を 1 つ選んで本体 \`features.js\`（A／A′／B／D／D′ は \`events[].f0\` の 1〜3 行、C は \`pitch()\` の局所最大の選び方）→ fixtures の f0 が同じか単体テストで固定 → E2E → sw の VERSION。正解ラベルとは独立に直せる種類（12-24）。\n`;
   return { md: md + '\n', result };
 }
