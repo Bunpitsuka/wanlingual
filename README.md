@@ -35,6 +35,7 @@ tests/
   unit/              node --test（特徴量・判定・育成度）
   e2e/               Playwright（Android / iPhone 相当のエミュレーション、偽マイク）
   fixtures/          合成した吠え声 WAV
+  real/              社長の本物の犬の録音＋正解（まだ無い。gitignore＝リポジトリには入れない。来たら docs/accuracy.md 冒頭の「正解ラベルが来たら、何を順に測るか」の順で測る）
   lab/               試作の確認スクリプト（GitHub Actions lab-yamnet で実行）。fetch-data.mjs が ESC-50 等の検証データを
                      tests/lab/data/ に落とす（gitignore。NC ライセンスなので検証のみ）。features-check.mjs は本体の検出器
                      （ファイル全体と、本体と同じ塊ごとの lvlDrop・MFCC の表も）、yamnet-check.mjs は YAMNet に本物の音を通して表を出す（ファイル全体、本体と同じ「吠えの塊」ごと、
