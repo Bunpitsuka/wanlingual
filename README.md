@@ -63,6 +63,9 @@ tests/
                      octave.mjs は 声 1 回の f0 の「オクターブ飛び」（picks が 1/2・2 倍に割れて中央値がどちらでもない数字になる）の直し案 A／A′／B／C／D／D′ を塊に当て、
                      元の sr と 44.1 ↔ 48 kHz のもう一方で「1 位が変わる塊」を種類ごとに数える表を features-check.mjs の最後に出す（plan #13b 設計メモ 8、2026-12-25。D／D′ は 12-26。本体には入れていない。
                      結論: 副作用の小さい D／D′ は sr の飛びに効かず、効く A′／C は吠えの 13% の声を 1 オクターブ上げる → 正解ラベル待ち）
+                     real-check.mjs は正解ラベル付きの本物の犬（アプリの「学習データをコピー」の JSON を tests/real/*.json に置く）で、docs/accuracy.md 冒頭の表の
+                     順 0（ルールのみ／アプリの pred／kNN leave-one-out の的中率、正解 × 判定の 6×6、mic／file 別）と順 1〜4 の label 別の分布を Markdown で出す
+                     （`node tests/lab/real-check.mjs [JSON ...]`。2026-12-28。本物のラベルはまだ 0 件、単体テストは fixtures から作った偽の 10 件で固定。lab-yamnet では動かさない）
 worker/              収集バックエンド（案 A: Cloudflare Workers + D1）の試作。**デプロイしていない**（置き場所は社長の判断）。index.mjs の handle() が
                      POST/DELETE /v1/samples・GET /v1/export（CSV、token）・GET /v1/stats（的中率など公開してよい数字だけ）を返す。検査は app/js/collect.js と同じ validate()。
                      保存先は配列（テスト）か D1。schema.sql はテーブル、wrangler.toml は設定の雛形（database_id は空欄）、README.md は社長の 5 手。
