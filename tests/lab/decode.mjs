@@ -30,6 +30,31 @@ export function mp3SampleRate(buf) {
   return null;
 }
 
+const MP4_SRS = new Set([8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000]);
+/**
+ * m4a（MP4/AAC。スマホのボイスメモ・録音アプリの既定）のサンプリング周波数を `mp4a` のサンプルエントリから読む。見つからなければ null（2026-12-29）。
+ * 入れ子の box を正しくたどらず、ファイル全体から 'mp4a' の 4 バイトを探して、その 32 バイト先の 16.16 固定小数の整数部を読む（AudioSampleEntry の
+ * samplerate の位置: size 4 + type 4 + reserved 6 + data_ref 2 + version/revision/vendor 8 + channels 2 + samplesize 2 + predefined 2 + reserved 2 = 32）。
+ * 偶然の 'mp4a' を避けるため、読めた値が MP4 で使う sr の表に無ければ次を探す。moov が末尾にあるボイスメモでも全体を読むので見つかる。
+ * 音声の圧縮データが 'mp4a' を含むことは稀で、含んでも sr の表で弾ける（弾けなければ 44100 とみなす側に倒れるだけで、落ちはしない）。
+ */
+export function m4aSampleRate(buf) {
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  for (let i = 4; i + 30 <= b.length; i++) {                                                   // sr の 2 バイトは i + 28・29
+    if (b[i] !== 0x6d || b[i + 1] !== 0x70 || b[i + 2] !== 0x34 || b[i + 3] !== 0x61) continue;   // 'mp4a'
+    const sr = (b[i + 28] << 8) | b[i + 29];                                                       // type の先頭から +32 − 4（i は type の位置）
+    if (MP4_SRS.has(sr)) return sr;
+  }
+  return null;
+}
+
+/** 拡張子で sr の読み方を選ぶ（mp3 → ヘッダ、m4a/mp4/aac → mp4a エントリ、それ以外 → null＝44100 とみなす） */
+export function guessSampleRate(file, bytes) {
+  if (/\.mp3$/i.test(file)) return mp3SampleRate(bytes);
+  if (/\.(m4a|mp4|aac|m4b|3gp)$/i.test(file)) return m4aSampleRate(bytes);
+  return null;
+}
+
 const BITRATES = { // kbps。[version][layer] → index 1〜14
   '3-1': [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],      // MPEG-1 Layer III
   '3-2': [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],     // MPEG-1 Layer II
@@ -74,7 +99,7 @@ export async function toWavWithChromium(files, { log = console.warn } = {}) {
     for (const file of todo) {
       try {
         const bytes = fs.readFileSync(file);
-        const sr = /\.mp3$/i.test(file) ? mp3SampleRate(bytes) : null;
+        const sr = guessSampleRate(file, bytes);   // 2026-12-29: m4a（スマホの録音）も mp4a エントリから元の sr を読む
         if (!sr) log(`sr をヘッダから読めず 44100 とみなす: ${path.basename(file)}`);
         const r = await page.evaluate(async ([arr, sr]) => {
           const ctx = new OfflineAudioContext(1, 1, sr);

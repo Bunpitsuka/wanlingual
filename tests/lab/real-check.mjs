@@ -1,10 +1,16 @@
 // real-check.mjs — 正解ラベル付きの本物の犬で、`docs/accuracy.md` 冒頭「正解ラベルが来たら、何を順に測るか」の表を出す（2026-12-28。純粋関数、tests/lab だけ。本体は触っていない）
 //
-// 入力はアプリの「学習データをコピー」の JSON（`store.js` の exportJSON: { app, v, dog, samples:[{ t, label, pred, f: 特徴量 8 つ, src }] }）。
-// 音声は入っていない。社長がボタンでコピーして `tests/real/<名前>.json` に置く（gitignore）。録音ファイル（`tests/real/<気持ち>/*.wav`）の口は
-// 録音が来た夜に足す（本体と同じ analyzeSamples() に通して同じ形の samples にすれば、下は全部そのまま使える）。
+// 入力は 2 通り（どちらも `tests/real/`、gitignore）:
+//   1. アプリの「学習データをコピー」の JSON（`store.js` の exportJSON: { app, v, dog, samples:[{ t, label, pred, f: 特徴量 8 つ, src }] }）。
+//      音声は入っていない。社長がボタンでコピーして `tests/real/<名前>.json` に置く。
+//   2. 録音ファイル＋気持ち（2026-12-29 に足した）: `tests/real/<気持ち>/<名前>.wav|m4a|mp3`。フォルダ名が正解（警戒・威嚇・要求・遊ぼう・さみしい・うれしい、
+//      または alarm・threat・demand・play・lonely・excited）。1 本ずつ本体と同じ analyzeSamples(x, sr) に通し（録音ファイルの道＝app.js runFile と同じで
+//      thrAbs 既定・2 段目は掛けない）、JSON と同じ形の件 { label, pred: null, f, src: 'file' } にする。pred は無い（アプリがそのとき出した判定は JSON にしか無い）
+//      ので (a′) には入らない。0 回の本は件にせず「0 回」の表に出す（アプリなら noBarkHint の一言が出て判定なし、と同じ）。
+//      sr は元のまま読む（アプリは端末の AudioContext の sr に変換されるので 44.1 ↔ 48 kHz の差があり得る。それは順 5（オクターブ）の件で見る）。
+//      wav 以外は先に Chromium で隣に .wav を置いてから読む（decode.mjs。m4a は mp4a エントリから元の sr を読む）。
 //
-//   node tests/lab/real-check.mjs [file.json ...]     既定: tests/real/*.json。無ければその旨を出して 0 で終わる
+//   node tests/lab/real-check.mjs [file.json | dir | <気持ち>/x.wav ...]     既定: tests/real/*.json と tests/real/<気持ち>/*。無ければその旨を出して 0 で終わる
 //
 // 出す表（accuracy.md の表の順）:
 //   順 0 (a) ルールのみ rules(f) の 1 位 ＝ label の割合 / (a′) アプリがそのとき出した判定 pred ＝ label（飼い主が見た数字。kNN 込み）
@@ -18,9 +24,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CATS, CAT, rules, predict, top } from '../../app/js/classify.js';
+import { CATS, CAT, rules, predict, top, noBarkHint, NO_BARK_CONTINUOUS } from '../../app/js/classify.js';
+import { analyzeSamples } from '../../app/js/features.js';
 import { importJSON } from '../../app/js/store.js';
 import { howlTerm, rulesVariant, VARIANTS } from './howlrule.mjs';
+import { readWav } from './wav.mjs';
 
 export const FEAT_KEYS = ['n', 'dur', 'gap', 'f0', 'cent', 'gapCv', 'durCv'];   // lvlDrop は 2026-11-15 より前の件には無い（無ければ 0 で読む＝本体と同じ）
 export const MIN_TENTATIVE = 10, MIN_RECORD = 20;
@@ -31,6 +39,84 @@ export function loadLabeled(text, { name = '' } = {}) {
   return importJSON(text)
     .filter(s => CAT[s.label] && FEAT_KEYS.every(k => Number.isFinite(s.f[k])))
     .map(s => ({ label: s.label, pred: CAT[s.pred] ? s.pred : null, f: s.f, src: s.src === 'file' ? 'file' : 'mic', t: s.t ?? null, name }));
+}
+
+// ---- 録音ファイルの口（2026-12-29） ----
+/** フォルダ名 → label のキー。日本語の気持ち（UI の表記）と英語のキーの両方を受ける。それ以外は null */
+export const LABEL_DIRS = Object.fromEntries(CATS.flatMap(c => [[c.label, c.k], [c.k, c.k]]));
+export const labelOfDir = name => LABEL_DIRS[String(name).trim()] ?? null;
+export const AUDIO_EXT = /\.(wav|m4a|mp3|mp4|aac|ogg|webm|flac|3gp)$/i;
+
+/** dir（tests/real）の直下の <気持ち>/ フォルダから録音を列挙 → [{ path, label, name, wav }]。wav = 隣にある同名 .wav（無ければ null＝未変換）。気持ちでないフォルダは飛ばす */
+export function listRecordings(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const d of fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+    const label = labelOfDir(d.name);
+    if (!label) continue;
+    for (const f of fs.readdirSync(path.join(dir, d.name)).filter(f => AUDIO_EXT.test(f) && !f.startsWith('.')).sort()) out.push(recordingEntry(path.join(dir, d.name, f), label));
+  }
+  // 「x.m4a」と「x.wav（変換後）」の両方がある → 1 本として数える（m4a の行を残し、wav はその行が指す）
+  const byStem = new Map();
+  for (const r of out) { const stem = r.path.replace(/\.[^.]+$/, ''); const prev = byStem.get(stem); if (!prev || /\.wav$/i.test(prev.path)) byStem.set(stem, r); }
+  return [...byStem.values()];
+}
+/** 1 本のパス＋label → 列挙の 1 行。name は「<気持ち>/<ファイル名>」（犬の名前がファイル名にあればそのまま出る。表にはこれ以外出さない） */
+export function recordingEntry(p, label) {
+  return { path: p, label, name: `${path.basename(path.dirname(p))}/${path.basename(p)}`, wav: /\.wav$/i.test(p) ? p : (fs.existsSync(p.replace(/\.[^.]+$/, '.wav')) ? p.replace(/\.[^.]+$/, '.wav') : null) };
+}
+
+/**
+ * 読んだ WAV（{ x, sr }）＋ label → 件。本体 app.js の runFile と同じく analyzeSamples(x, sr)（thrAbs 既定、2 段目なし）。
+ * 1 回以上なら { label, pred: null, f, src: 'file', t: null, name, sr, seconds }、0 回なら { zero: true, label, name, sr, seconds, hint: 'continuous' | 'quiet', peakDb }
+ */
+export function sampleFromAudio({ x, sr }, label, name = '') {
+  const a = analyzeSamples(x, sr);
+  const seconds = +(x.length / sr).toFixed(2);
+  if (!a.feats.n) return { zero: true, label, name, sr, seconds, hint: noBarkHint(a) === NO_BARK_CONTINUOUS ? 'continuous' : 'quiet', peakDb: a.peak > 0 ? +(20 * Math.log10(a.peak)).toFixed(1) : -120 };
+  return { label, pred: null, f: a.feats, src: 'file', t: null, name, sr, seconds };
+}
+
+/** 列挙 → 読める本（.wav があるもの）を件にする。戻り値 { samples（1 回以上）, zeros（0 回）, pending（.wav がまだ無い＝未変換）, broken（読めなかった） } */
+export function loadRecordings(entries) {
+  const samples = [], zeros = [], pending = [], broken = [];
+  for (const e of entries) {
+    if (!e.wav) { pending.push(e); continue; }
+    try {
+      const s = sampleFromAudio(readWav(e.wav), e.label, e.name);
+      (s.zero ? zeros : samples).push(s);
+    } catch (err) { broken.push({ ...e, error: String(err?.message || err) }); }
+  }
+  return { samples, zeros, pending, broken };
+}
+
+/** wav 以外（m4a・mp3）を Chromium で隣に .wav として置く（decode.mjs）。Chromium が無ければ何もせず pending のまま */
+export async function convertRecordings(entries, { log = console.warn } = {}) {
+  const todo = entries.filter(e => !e.wav).map(e => e.path);
+  if (!todo.length) return [];
+  const { toWavWithChromium } = await import('./decode.mjs');
+  try { return await toWavWithChromium(todo, { log }); }
+  catch (err) { log(`Chromium で変換できない（PLAYWRIGHT_CHROMIUM_EXECUTABLE か npx playwright install chromium）: ${err?.message || err}`); return []; }
+}
+
+const f1r = v => Number.isFinite(v) ? v.toFixed(1) : '—';
+/** 録音ファイルの表（1 本 1 行: 気持ち・sr・長さ・回数・1 声・f0・ルールの 1 位）と 0 回・未変換・読めない本 */
+export function recordingsReport({ samples = [], zeros = [], pending = [], broken = [] }) {
+  const all = samples.length + zeros.length + pending.length + broken.length;
+  if (!all) return '';
+  let md = `#### 録音ファイル（\`tests/real/<気持ち>/\`、${all} 本。本体と同じ \`analyzeSamples()\`、2 段目なし、sr は元のまま）\n\n`;
+  if (samples.length) {
+    md += `| ファイル | 正解 | sr | 長さ | 回数 | 1 声 ms | 間隔 ms | f0 Hz | lvlDrop | ルールの 1 位 |\n|---|---|---|---|---|---|---|---|---|---|\n`;
+    for (const s of samples) {
+      const k = top(rules(s.f)).k;
+      md += `| ${s.name} | ${L(s.label)} | ${s.sr} | ${s.seconds} 秒 | ${s.f.n} | ${(s.f.dur * 1000).toFixed(0)} | ${s.f.n >= 2 ? (s.f.gap * 1000).toFixed(0) : '—'} | ${s.f.f0 > 0 ? s.f.f0.toFixed(0) : '—'} | ${f1r(s.f.lvlDrop)} | ${L(k)}${k === s.label ? ' ✓' : ''} |\n`;
+    }
+    md += '\n';
+  }
+  if (zeros.length) md += `0 回（件にしない。アプリなら判定が出ず一言だけ）: ${zeros.map(z => `${z.name}（${L(z.label)}、${z.seconds} 秒、ピーク ${z.peakDb} dBFS、${z.hint === 'continuous' ? '音は大きいのに切れ目なし＝鳴きっぱなし・遠吠え' : '小さい'}）`).join('、')}。鳴きっぱなしが多ければ、録音ファイルにも 2 段目を掛けるか（設計メモ 9 (f) の残り (a)）を順 1 と合わせて考える。\n\n`;
+  if (pending.length) md += `未変換（.wav がまだ無い。\`node tests/lab/real-check.mjs\` を Chromium のある環境で打つと隣に .wav を置く）: ${pending.map(p => p.name).join('、')}\n\n`;
+  if (broken.length) md += `読めなかった: ${broken.map(b => `${b.name}（${b.error}）`).join('、')}\n\n`;
+  return md;
 }
 
 export function quantile(arr, p) {
@@ -119,11 +205,13 @@ export function stageOf(n) {
 }
 
 /** 全部 → Markdown */
-export function realCheckReport(samples, { files = [] } = {}) {
+export function realCheckReport(samples, { files = [], recordings = null } = {}) {
   const n = samples.length;
   let md = `### 正解ラベル付きの本物の犬（\`docs/accuracy.md\` 冒頭の表の順に。${files.length ? files.join('・') : 'JSON'}）\n\n`;
-  if (!n) return md + 'ラベル付きの件が 0 件（JSON の形は `store.js` の exportJSON、label は 6 つの気持ちのどれか）。\n';
-  md += `${stageOf(n)}。ファイル: ${[...new Set(samples.map(s => s.name).filter(Boolean))].join('・') || '—'}、src: ${Object.entries(bySrc(samples.map(s => ({ ...s, pred: null })))).map(([k, v]) => `${k} ${v.n}`).join('・')}、正解の内訳: ${CATS.map(c => `${c.label} ${samples.filter(s => s.label === c.k).length}`).join('・')}。\n\n`;
+  if (recordings) md += recordingsReport(recordings);   // 2026-12-29: 録音ファイルの口。samples には呼ぶ側で recordings.samples を足してある
+  if (!n) return md + 'ラベル付きの件が 0 件（JSON の形は `store.js` の exportJSON、label は 6 つの気持ちのどれか。録音は `tests/real/<気持ち>/*.wav|m4a|mp3`）。\n';
+  const jsonNames = [...new Set(samples.filter(s => s.src !== 'file' || s.t != null).map(s => s.name).filter(Boolean))];
+  md += `${stageOf(n)}。JSON: ${jsonNames.join('・') || '—'}、録音 ${samples.filter(s => s.sr).length} 本、src: ${Object.entries(bySrc(samples.map(s => ({ ...s, pred: null })))).map(([k, v]) => `${k} ${v.n}`).join('・')}、正解の内訳: ${CATS.map(c => `${c.label} ${samples.filter(s => s.label === c.k).length}`).join('・')}。\n\n`;
 
   // 順 0
   const a = ruleOnly(samples), a2 = appPred(samples), b = leaveOneOut(samples);
@@ -179,14 +267,42 @@ export function loadDir(dir) {
   return fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort().map(f => path.join(dir, f));
 }
 
+/** 引数（JSON・フォルダ・<気持ち>/x.wav）→ { jsons, entries }。引数なしなら tests/real。フォルダは tests/real と同じ見方（直下の *.json と <気持ち>/*） */
+export function resolveInputs(args, realDir) {
+  const jsons = [], entries = [];
+  for (const a of args.length ? args : [realDir]) {
+    if (a === realDir && !fs.existsSync(a)) continue;   // 既定の tests/real がまだ無い＝0 件
+    if (fs.existsSync(a) && fs.statSync(a).isDirectory()) { jsons.push(...loadDir(a)); entries.push(...listRecordings(a)); }
+    else if (/\.json$/i.test(a)) jsons.push(a);
+    else if (AUDIO_EXT.test(a)) {
+      const label = labelOfDir(path.basename(path.dirname(a)));
+      if (label) entries.push(recordingEntry(a, label)); else console.warn(`親フォルダが気持ちの名前でないので飛ばす: ${a}`);
+    } else console.warn(`読めない引数: ${a}`);
+  }
+  return { jsons, entries };
+}
+
+/** CLI の本体（テストから呼べるように分けた）: 変換 → 読み → 表。戻り値は Markdown */
+export async function runCli(args, { realDir, convert = true } = {}) {
+  const { jsons, entries } = resolveInputs(args, realDir);
+  if (!jsons.length && !entries.length) return null;
+  if (convert && entries.some(e => !e.wav)) {
+    await convertRecordings(entries);
+    for (const e of entries) if (!e.wav) { const w = e.path.replace(/\.[^.]+$/, '.wav'); if (fs.existsSync(w)) e.wav = w; }
+  }
+  const rec = loadRecordings(entries);
+  const samples = [...jsons.flatMap(f => loadLabeled(fs.readFileSync(f, 'utf8'), { name: path.basename(f, '.json') })), ...rec.samples];
+  const names = [...jsons.map(f => path.basename(f)), ...(entries.length ? [`録音 ${entries.length} 本`] : [])];
+  return { md: realCheckReport(samples, { files: names, recordings: entries.length ? rec : null }), samples, rec };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const files = process.argv.length > 2 ? process.argv.slice(2) : loadDir(path.join(here, '..', 'real'));
-  if (!files.length) { console.log('正解ラベル付きの JSON が無い（tests/real/*.json。アプリの「学習データをコピー」の中身）。まだ 0 件。'); process.exit(0); }
-  const samples = files.flatMap(f => loadLabeled(fs.readFileSync(f, 'utf8'), { name: path.basename(f, '.json') }));
-  const md = realCheckReport(samples, { files: files.map(f => path.basename(f)) });
-  console.log(md);
-  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + '\n');
+  const r = await runCli(process.argv.slice(2), { realDir: path.join(here, '..', 'real') });
+  if (!r) { console.log('正解ラベル付きの JSON・録音が無い（tests/real/*.json はアプリの「学習データをコピー」の中身、録音は tests/real/<気持ち>/*.wav|m4a|mp3）。まだ 0 件。'); process.exit(0); }
+  console.log(r.md);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, r.md + '\n');
   fs.mkdirSync(path.join(here, 'out'), { recursive: true });
-  fs.writeFileSync(path.join(here, 'out', 'real-check.json'), JSON.stringify({ n: samples.length, ruleOnly: ruleOnly(samples), leaveOneOut: leaveOneOut(samples), howl: howlCheck(samples) }, null, 1));
+  const { samples, rec } = r;
+  fs.writeFileSync(path.join(here, 'out', 'real-check.json'), JSON.stringify({ n: samples.length, recordings: { n: rec.samples.length, zeros: rec.zeros.length, pending: rec.pending.length, broken: rec.broken.length }, ruleOnly: ruleOnly(samples), leaveOneOut: leaveOneOut(samples), howl: howlCheck(samples) }, null, 1));
 }

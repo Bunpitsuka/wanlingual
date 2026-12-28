@@ -11,7 +11,7 @@ import { rules, predict, top, CATS } from '../../app/js/classify.js';
 import { exportJSON } from '../../app/js/store.js';
 import { readWav } from '../lab/wav.mjs';
 import { howlTerm } from '../lab/howlrule.mjs';
-import { loadLabeled, quantile, ruleOnly, appPred, leaveOneOut, confusion, bySrc, featureByLabel, howlCheck, growlCheck, stageOf, realCheckReport, MIN_TENTATIVE, MIN_RECORD } from '../lab/real-check.mjs';
+import { loadLabeled, quantile, ruleOnly, appPred, leaveOneOut, confusion, bySrc, featureByLabel, howlCheck, growlCheck, stageOf, realCheckReport, MIN_TENTATIVE, MIN_RECORD, labelOfDir, listRecordings, sampleFromAudio, loadRecordings, recordingsReport, resolveInputs, runCli } from '../lab/real-check.mjs';
 
 const fx = f => { const { x, sr } = readWav(new URL(`../fixtures/${f}.wav`, import.meta.url).pathname); return analyzeSamples(x, sr).feats; };
 const F = { bark4: fx('bark4'), mic10s: fx('mic10s'), howl: fx('howl') };
@@ -117,5 +117,90 @@ test('CLI: JSON を渡すと表が出る。無ければ「まだ 0 件」で 0 �
   // 引数なし → tests/real/*.json（gitignore）。無ければ「まだ 0 件」、置いてあればその表
   const empty = execFileSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
   assert.ok(empty.includes('まだ 0 件') || empty.includes('順 0'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- 録音ファイルの口（2026-12-29）: fixtures を仮の <気持ち>/ フォルダに置いて、JSON と同じ形の件になることを固定。Chromium は使わない（m4a の変換は convert: false で「未変換」のまま） ----
+const FIX = f => new URL(`../fixtures/${f}.wav`, import.meta.url).pathname;
+/** 一時フォルダに tests/real と同じ並び: 警戒/bark4.wav・さみしい/howl.wav・alarm/mic10s.wav（英語キーのフォルダ）・要求/silence.wav（0 回）・ほか/bark4.wav（気持ちでない → 飛ばす）・遊ぼう/x.m4a（偽、未変換） */
+function realDir({ m4a = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wl-realdir-'));
+  for (const [d, f] of [['警戒', 'bark4'], ['さみしい', 'howl'], ['alarm', 'mic10s'], ['要求', 'silence'], ['ほか', 'bark4']]) { fs.mkdirSync(path.join(dir, d)); fs.copyFileSync(FIX(f), path.join(dir, d, `${f}.wav`)); }
+  if (m4a) { fs.mkdirSync(path.join(dir, '遊ぼう')); fs.writeFileSync(path.join(dir, '遊ぼう', 'x.m4a'), Buffer.alloc(64)); }
+  return dir;
+}
+
+test('録音: フォルダ名は日本語の気持ちと英語キーの両方を受け、それ以外は null', () => {
+  assert.equal(labelOfDir('警戒'), 'alarm'); assert.equal(labelOfDir('さみしい'), 'lonely'); assert.equal(labelOfDir('excited'), 'excited'); assert.equal(labelOfDir(' 遊ぼう '), 'play');
+  assert.equal(labelOfDir('ほか'), null); assert.equal(labelOfDir('happy'), null); assert.equal(labelOfDir(''), null);
+});
+
+test('録音: listRecordings は <気持ち>/ の音声だけ列挙（気持ちでないフォルダは飛ばす）、変換済みの .wav が隣にあれば m4a と 1 本に数える。loadRecordings は 1 回以上を件・0 回を zeros・.wav 無しを pending に', () => {
+  const dir = realDir();
+  const es = listRecordings(dir);
+  assert.deepEqual(es.map(e => e.name), ['alarm/mic10s.wav', 'さみしい/howl.wav', '要求/silence.wav', '警戒/bark4.wav', '遊ぼう/x.m4a']);
+  assert.deepEqual(es.map(e => e.label), ['alarm', 'lonely', 'demand', 'alarm', 'play']);
+  assert.equal(es.find(e => e.name.endsWith('x.m4a')).wav, null, 'm4a はまだ .wav が無い');
+  // 変換済みの x.wav を隣に置く → m4a の行が wav を指し、本数は増えない
+  fs.copyFileSync(FIX('bark4'), path.join(dir, '遊ぼう', 'x.wav'));
+  const es2 = listRecordings(dir);
+  assert.equal(es2.length, 5); assert.ok(es2.find(e => e.name.endsWith('x.m4a')).wav.endsWith('x.wav'));
+  const r = loadRecordings(es);
+  assert.equal(r.samples.length, 3); assert.equal(r.zeros.length, 1); assert.equal(r.pending.length, 1); assert.equal(r.broken.length, 0);
+  assert.equal(r.zeros[0].name, '要求/silence.wav'); assert.equal(r.zeros[0].hint, 'quiet'); assert.equal(r.zeros[0].label, 'demand');
+  for (const s of r.samples) { assert.equal(s.src, 'file'); assert.equal(s.pred, null); assert.equal(s.t, null); assert.equal(s.sr, 44100); assert.ok(s.f.n >= 1 && Number.isFinite(s.f.lvlDrop)); }
+  // 件の特徴量は本体 analyzeSamples() そのもの（2 段目なし）
+  const howl = r.samples.find(s => s.name === 'さみしい/howl.wav');
+  assert.deepEqual(howl.f, F.howl); assert.equal(howl.label, 'lonely'); assert.equal(howl.seconds, 2);
+  // 読めない本は broken（RIFF でない .wav）
+  fs.writeFileSync(path.join(dir, '警戒', 'bad.wav'), Buffer.from('nope'));
+  assert.equal(loadRecordings(listRecordings(dir)).broken.length, 1);
+  assert.deepEqual(listRecordings(path.join(dir, 'nothing-here')), []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('録音: sampleFromAudio は 0 回で zero（音が大きいのに切れ目なし → continuous、小さい → quiet）、1 回以上で件', () => {
+  const sr = 44100;
+  const quiet = new Float32Array(sr * 2);                                              // 無音 → quiet
+  assert.equal(sampleFromAudio({ x: quiet, sr }, 'demand', 'q').hint, 'quiet');
+  const cont = Float32Array.from({ length: sr * 2 }, (_, i) => 0.3 * Math.sin(2 * Math.PI * 420 * i / sr)); // 鳴きっぱなし（2 秒ずっと 420 Hz）→ 切れ目なし
+  const c = sampleFromAudio({ x: cont, sr }, 'lonely', 'c');
+  assert.equal(c.zero, true); assert.equal(c.hint, 'continuous'); assert.ok(c.peakDb > -34);
+  const s = sampleFromAudio(readWav(FIX('bark4')), 'alarm', '警戒/bark4.wav');
+  assert.equal(s.zero, undefined); assert.equal(s.f.n, 4); assert.equal(s.src, 'file');
+});
+
+test('録音: recordingsReport は 1 本 1 行の表（✓ はルールの 1 位 ＝ 正解）、0 回・未変換・読めない本の行。realCheckReport に recordings を渡すと冒頭に出て、件は順 0 以降に混ざる', () => {
+  const dir = realDir();
+  const rec = loadRecordings(listRecordings(dir));
+  const md = recordingsReport(rec);
+  for (const h of ['録音ファイル', '| さみしい/howl.wav | さみしい | 44100 | 2 秒 | 1 |', 'さみしい ✓', '0 回', '要求/silence.wav', '小さい', '未変換', '遊ぼう/x.m4a']) assert.ok(md.includes(h), h);
+  assert.equal(recordingsReport({}), '');
+  const full = realCheckReport(rec.samples, { files: ['録音 5 本'], recordings: rec });
+  assert.ok(full.indexOf('録音ファイル') < full.indexOf('順 0'));
+  assert.ok(full.includes('録音 3 本') && full.includes('file 3') && full.includes('向きを見るだけ'));
+  // JSON の件と混ぜても (a′) は JSON の件だけ、src 別の file は JSON の file + 録音
+  const mixed = [...loadLabeled(text(), { name: 'fake' }), ...rec.samples];
+  const a2 = appPred(mixed), a = ruleOnly(mixed);
+  assert.equal(a2.n, 10); assert.equal(a.n, 13); assert.equal(bySrc(a.rows).file.n, 2 + 3);
+  assert.ok(realCheckReport(mixed, { files: ['fake.json', '録音 5 本'], recordings: rec }).includes('JSON: fake、録音 3 本'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('録音: resolveInputs は フォルダ・JSON・<気持ち>/x.wav を受け、runCli（convert なし）は表を返す。既定の tests/real が無ければ null', async () => {
+  const dir = realDir({ m4a: false });
+  const json = path.join(dir, 'fake.json'); fs.writeFileSync(json, text());
+  const { jsons, entries } = resolveInputs([dir], dir);
+  assert.deepEqual(jsons, [json]); assert.equal(entries.length, 4);
+  const one = resolveInputs([path.join(dir, '警戒', 'bark4.wav'), path.join(dir, 'ほか', 'bark4.wav')], dir);
+  assert.equal(one.entries.length, 1, '親フォルダが気持ちでない .wav は飛ばす'); assert.equal(one.entries[0].label, 'alarm');
+  const r = await runCli([dir], { realDir: dir, convert: false });
+  assert.equal(r.samples.length, 13); assert.equal(r.rec.zeros.length, 1);
+  assert.ok(r.md.includes('fake.json') && r.md.includes('録音 4 本') && r.md.includes('順 4'));
+  assert.equal(await runCli([], { realDir: path.join(dir, 'none'), convert: false }), null);
+  // CLI からも: フォルダを渡すと録音の表が出る（Chromium は要らない。.wav だけ）
+  const script = new URL('../lab/real-check.mjs', import.meta.url).pathname;
+  const out = execFileSync(process.execPath, [script, dir], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
+  assert.ok(out.includes('録音ファイル') && out.includes('警戒/bark4.wav'));
   fs.rmSync(dir, { recursive: true, force: true });
 });

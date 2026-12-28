@@ -26,7 +26,7 @@
 ## 次（フェーズ1の残り → フェーズ2へ）
 
 1. 社長のスマホで実機確認。
-2. 実際の犬の録音 20件で的中率を測り `docs/accuracy.md` に記録。これがフェーズ2の出発点。 **2026-12-27: 正解ラベルが来たときに何を順に測るか（基準の的中率 → 遠吠え C（1 件で決まる）→ うなり の `lowP`／`rough` → さみしい の lvlDrop／c3 → 要求 の gapCv → オクターブ A′／C）を `docs/accuracy.md` 冒頭の表にまとめた。ラベルは「学習データをコピー」の JSON（特徴量＋正解）でも、録音ファイル（`tests/real/`、gitignore）でも受ける。1 件で本体を動かしてよいのは C だけ。** **2026-12-28: 測るコードの骨組み `tests/lab/real-check.mjs` を先に入れた（JSON を読んで順 0 の (a)(a′)(b)(c)(d) と順 1〜4 の label 別の分布を Markdown で出す純粋関数、単体テスト 7 本、fixtures から作った偽のラベル 10 件で動く。`docs/accuracy.md` 12-28）。社長から JSON が来たら `tests/real/<名前>.json` に置いて `node tests/lab/real-check.mjs` を打つだけ。録音ファイルの口は録音が来た夜に。**
+2. 実際の犬の録音 20件で的中率を測り `docs/accuracy.md` に記録。これがフェーズ2の出発点。 **2026-12-27: 正解ラベルが来たときに何を順に測るか（基準の的中率 → 遠吠え C（1 件で決まる）→ うなり の `lowP`／`rough` → さみしい の lvlDrop／c3 → 要求 の gapCv → オクターブ A′／C）を `docs/accuracy.md` 冒頭の表にまとめた。ラベルは「学習データをコピー」の JSON（特徴量＋正解）でも、録音ファイル（`tests/real/`、gitignore）でも受ける。1 件で本体を動かしてよいのは C だけ。** **2026-12-28: 測るコードの骨組み `tests/lab/real-check.mjs` を先に入れた（JSON を読んで順 0 の (a)(a′)(b)(c)(d) と順 1〜4 の label 別の分布を Markdown で出す純粋関数、単体テスト 7 本、fixtures から作った偽のラベル 10 件で動く。`docs/accuracy.md` 12-28）。社長から JSON が来たら `tests/real/<名前>.json` に置いて `node tests/lab/real-check.mjs` を打つだけ。録音ファイルの口は録音が来た夜に。** **2026-12-29: 録音ファイルの口も入れた（`tests/real/<気持ち>/*.wav|m4a|mp3`、フォルダ名が正解。本体と同じ `analyzeSamples()`・2 段目なし・sr は元のまま、m4a は `mp4a` から元の sr を読んで Chromium で .wav に。0 回の本は件にせず別に出す。単体テスト +6＝177 本。`docs/accuracy.md` 12-29）。社長からは JSON でも、スマホの録音（m4a のまま）＋気持ちでも受けられる。**
 3. フェーズ2: YAMNet による犬以外の音の除外、MFCC 追加。
 
 ## フェーズ2 下調べ・試作（2026-11-02 着手）
