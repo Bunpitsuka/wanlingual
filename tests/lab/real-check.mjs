@@ -18,7 +18,7 @@
 //        (c) 気持ち別の 6×6 の表（正解 × 判定。何が何に化けるか） (d) src（mic／file）別
 //   順 1 遠吠え: howl > 0 の件（1 声 0.8 秒超・f0 あり）の いま／直し案 C の 1 位 と label、C で 1 位が変わる件数（副作用）
 //   順 2 うなり: 威嚇 の件の f0・n と いま の 1 位（f0 < 200 Hz・n ≥ 2 で 警戒 に出ていれば 12-07 の弱点そのもの）
-//   順 3 さみしい: label 別の lvlDrop（中央値・25–75%・3 dB 超の割合）
+//   順 3 さみしい: label 別の lvlDrop（中央値・25–75%・3 dB 超の割合）。(b) 録音の件だけ MFCC c3（16 kHz、2026-12-30。lab-yamnet の features-check と同じ出し方。JSON の件には無い）
 //   順 4 要求: label 別の gapCv・gap・dur
 // 件数の目安: 10 件で「仮」、20 件で accuracy.md の「記録」の表に書く。20 件に満たないうちは 1 件で決めてよいのは順 1（C）だけ。
 import fs from 'node:fs';
@@ -29,6 +29,18 @@ import { analyzeSamples } from '../../app/js/features.js';
 import { importJSON } from '../../app/js/store.js';
 import { howlTerm, rulesVariant, VARIANTS } from './howlrule.mjs';
 import { readWav } from './wav.mjs';
+import { resampleTo16k, YAMNET_SR } from '../../app/lab/yamnet.js';
+import { mfccOfEvents } from '../../tools/mfcc-bench.mjs';
+
+/** 録音の MFCC c3 の出し方（2026-12-30。順 3 の (b)）: lab-yamnet の features-check.mjs と同じ＝16 kHz に落としてから frame 512 / hop 128、声 1 回ごとのフレームだけの平均。
+ *  基準（accuracy.md 2026-11-20）: ESC-50 の吠え 40 本 c3 −6.1±2.3、CC0 くんくん 0.2（+2.8σ）、うなり −3.1（+1.3σ）。本体には入れていない（plan #13） */
+export const MFCC = { sr: YAMNET_SR, frame: 512, hop: 128, coef: 3 };
+export const C3_BASE = { mean: -6.1, sd: 2.3 };
+/** 読んだ音（元の sr）＋本体の events → 声のフレームだけの c3（16 kHz）。声のフレームが 1 つも無ければ null */
+export function c3Of(x, sr, events) {
+  const m = mfccOfEvents(resampleTo16k(x, sr), MFCC.sr, events, { frame: MFCC.frame, hop: MFCC.hop });
+  return m.frames ? +m.mean[MFCC.coef].toFixed(2) : null;
+}
 
 export const FEAT_KEYS = ['n', 'dur', 'gap', 'f0', 'cent', 'gapCv', 'durCv'];   // lvlDrop は 2026-11-15 より前の件には無い（無ければ 0 で読む＝本体と同じ）
 export const MIN_TENTATIVE = 10, MIN_RECORD = 20;
@@ -68,13 +80,14 @@ export function recordingEntry(p, label) {
 
 /**
  * 読んだ WAV（{ x, sr }）＋ label → 件。本体 app.js の runFile と同じく analyzeSamples(x, sr)（thrAbs 既定、2 段目なし）。
- * 1 回以上なら { label, pred: null, f, src: 'file', t: null, name, sr, seconds }、0 回なら { zero: true, label, name, sr, seconds, hint: 'continuous' | 'quiet', peakDb }
+ * 1 回以上なら { label, pred: null, f, src: 'file', t: null, name, sr, seconds, c3 }、0 回なら { zero: true, label, name, sr, seconds, hint: 'continuous' | 'quiet', peakDb }
+ * c3 は f の外に置く（f は本体の feats そのまま＝JSON の件と同じ 8 つ。c3 は録音にしか無い、順 3 (b) の材料）
  */
 export function sampleFromAudio({ x, sr }, label, name = '') {
   const a = analyzeSamples(x, sr);
   const seconds = +(x.length / sr).toFixed(2);
   if (!a.feats.n) return { zero: true, label, name, sr, seconds, hint: noBarkHint(a) === NO_BARK_CONTINUOUS ? 'continuous' : 'quiet', peakDb: a.peak > 0 ? +(20 * Math.log10(a.peak)).toFixed(1) : -120 };
-  return { label, pred: null, f: a.feats, src: 'file', t: null, name, sr, seconds };
+  return { label, pred: null, f: a.feats, src: 'file', t: null, name, sr, seconds, c3: c3Of(x, sr, a.events) };
 }
 
 /** 列挙 → 読める本（.wav があるもの）を件にする。戻り値 { samples（1 回以上）, zeros（0 回）, pending（.wav がまだ無い＝未変換）, broken（読めなかった） } */
@@ -100,18 +113,21 @@ export async function convertRecordings(entries, { log = console.warn } = {}) {
 }
 
 const f1r = v => Number.isFinite(v) ? v.toFixed(1) : '—';
-/** 録音ファイルの表（1 本 1 行: 気持ち・sr・長さ・回数・1 声・f0・ルールの 1 位）と 0 回・未変換・読めない本 */
+/** c3 の z（吠えの基準から何 σ か）。c3 が無ければ null */
+export const c3z = c3 => Number.isFinite(c3) ? (c3 - C3_BASE.mean) / C3_BASE.sd : null;
+const c3Cell = c3 => Number.isFinite(c3) ? `${c3.toFixed(1)}（${c3z(c3) >= 0 ? '+' : '−'}${Math.abs(c3z(c3)).toFixed(1)}σ）` : '—';
+/** 録音ファイルの表（1 本 1 行: 気持ち・sr・長さ・回数・1 声・f0・lvlDrop・c3・ルールの 1 位）と 0 回・未変換・読めない本 */
 export function recordingsReport({ samples = [], zeros = [], pending = [], broken = [] }) {
   const all = samples.length + zeros.length + pending.length + broken.length;
   if (!all) return '';
   let md = `#### 録音ファイル（\`tests/real/<気持ち>/\`、${all} 本。本体と同じ \`analyzeSamples()\`、2 段目なし、sr は元のまま）\n\n`;
   if (samples.length) {
-    md += `| ファイル | 正解 | sr | 長さ | 回数 | 1 声 ms | 間隔 ms | f0 Hz | lvlDrop | ルールの 1 位 |\n|---|---|---|---|---|---|---|---|---|---|\n`;
+    md += `| ファイル | 正解 | sr | 長さ | 回数 | 1 声 ms | 間隔 ms | f0 Hz | lvlDrop | c3（16k） | ルールの 1 位 |\n|---|---|---|---|---|---|---|---|---|---|---|\n`;
     for (const s of samples) {
       const k = top(rules(s.f)).k;
-      md += `| ${s.name} | ${L(s.label)} | ${s.sr} | ${s.seconds} 秒 | ${s.f.n} | ${(s.f.dur * 1000).toFixed(0)} | ${s.f.n >= 2 ? (s.f.gap * 1000).toFixed(0) : '—'} | ${s.f.f0 > 0 ? s.f.f0.toFixed(0) : '—'} | ${f1r(s.f.lvlDrop)} | ${L(k)}${k === s.label ? ' ✓' : ''} |\n`;
+      md += `| ${s.name} | ${L(s.label)} | ${s.sr} | ${s.seconds} 秒 | ${s.f.n} | ${(s.f.dur * 1000).toFixed(0)} | ${s.f.n >= 2 ? (s.f.gap * 1000).toFixed(0) : '—'} | ${s.f.f0 > 0 ? s.f.f0.toFixed(0) : '—'} | ${f1r(s.f.lvlDrop)} | ${c3Cell(s.c3)} | ${L(k)}${k === s.label ? ' ✓' : ''} |\n`;
     }
-    md += '\n';
+    md += `\nc3 は MFCC の 3 番目の係数（16 kHz に落としてから、声のフレームだけの平均。\`lab-yamnet\` の表と同じ出し方）。括弧は 吠え の基準 ${C3_BASE.mean}±${C3_BASE.sd}（ESC-50 40 本）からの z。くんくん は +2.8σ、うなり は +1.3σ だった（accuracy.md 11-20）。\n\n`;
   }
   if (zeros.length) md += `0 回（件にしない。アプリなら判定が出ず一言だけ）: ${zeros.map(z => `${z.name}（${L(z.label)}、${z.seconds} 秒、ピーク ${z.peakDb} dBFS、${z.hint === 'continuous' ? '音は大きいのに切れ目なし＝鳴きっぱなし・遠吠え' : '小さい'}）`).join('、')}。鳴きっぱなしが多ければ、録音ファイルにも 2 段目を掛けるか（設計メモ 9 (f) の残り (a)）を順 1 と合わせて考える。\n\n`;
   if (pending.length) md += `未変換（.wav がまだ無い。\`node tests/lab/real-check.mjs\` を Chromium のある環境で打つと隣に .wav を置く）: ${pending.map(p => p.name).join('、')}\n\n`;
@@ -251,7 +267,16 @@ export function realCheckReport(samples, { files = [], recordings = null } = {})
   const ld = featureByLabel(samples, 'lvlDrop', { thr: 3, fallback: 0 });
   md += `#### 順 3: さみしい（くんくん）→ label 別の lvlDrop（吠えの塊の 75% 点は 2.9 dB。さみしい が 3 dB の上に寄るか）\n\n| 正解 | lvlDrop dB 中央値（25–75%、n） | 3 dB 超 |\n|---|---|---|\n`;
   for (const c of CATS) if (ld[c.k]) md += `| ${c.label} | ${dist(ld[c.k])} | ${Math.round(ld[c.k].over * 100)}% |\n`;
-  md += `\n${ld.lonely ? (ld.lonely.n < 3 ? 'さみしい は 3 件未満なので向きだけ。' : '') : 'さみしい の件はまだ無い。'}寄らなければ #13b (iii) はやめて kNN に任せる（11-18 の結論のまま）。MFCC c3 は録音が要る（JSON では測れない）。\n\n`;
+  md += `\n${ld.lonely ? (ld.lonely.n < 3 ? 'さみしい は 3 件未満なので向きだけ。' : '') : 'さみしい の件はまだ無い。'}寄らなければ #13b (iii) はやめて kNN に任せる（11-18 の結論のまま）。\n\n`;
+  // 順 3 (b): 録音の件だけ c3（16 kHz）。JSON の件には無い（2026-12-30）
+  const withC3 = samples.filter(s => Number.isFinite(s.c3)).map(s => ({ label: s.label, f: { c3: s.c3 } }));
+  if (!withC3.length) md += `(b) MFCC c3 は録音が要る（JSON では測れない）。録音の件 0。\n\n`;
+  else {
+    const cd = featureByLabel(withC3, 'c3', { thr: C3_BASE.mean + 2 * C3_BASE.sd });
+    md += `(b) label 別の c3（16 kHz、録音 ${withC3.length} 本。吠えの基準 ${C3_BASE.mean}±${C3_BASE.sd}、CC0 の くんくん 0.2＝+2.8σ）:\n\n| 正解 | c3 中央値（25–75%、n） | 基準 +2σ（${(C3_BASE.mean + 2 * C3_BASE.sd).toFixed(1)}）超 |\n|---|---|---|\n`;
+    for (const c of CATS) if (cd[c.k]) md += `| ${c.label} | ${dist(cd[c.k])} | ${Math.round(cd[c.k].over * 100)}% |\n`;
+    md += `\n読み方: さみしい・威嚇 が 警戒・要求 より高い側（11-20 の向き）に寄るなら、20 件で kNN 8 次元 vs 9 次元の leave-one-out（c3 の下書き 7）。寄らなければ 9 本目は足さない。${withC3.length < MIN_RECORD ? `いまは ${withC3.length} 本なので向きだけ。` : ''}\n\n`;
+  }
 
   // 順 4
   md += `#### 順 4: 要求 → label 別の gapCv・間隔・1 声の長さ（本物の吠え全体は gapCv 0.58・間隔 509 ms・1 回 145 ms）\n\n| 正解 | gapCv 中央値（25–75%、n） | 間隔 ms | 1 声 ms | 回数 |\n|---|---|---|---|---|\n`;
@@ -304,5 +329,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, r.md + '\n');
   fs.mkdirSync(path.join(here, 'out'), { recursive: true });
   const { samples, rec } = r;
-  fs.writeFileSync(path.join(here, 'out', 'real-check.json'), JSON.stringify({ n: samples.length, recordings: { n: rec.samples.length, zeros: rec.zeros.length, pending: rec.pending.length, broken: rec.broken.length }, ruleOnly: ruleOnly(samples), leaveOneOut: leaveOneOut(samples), howl: howlCheck(samples) }, null, 1));
+  fs.writeFileSync(path.join(here, 'out', 'real-check.json'), JSON.stringify({ n: samples.length, recordings: { n: rec.samples.length, zeros: rec.zeros.length, pending: rec.pending.length, broken: rec.broken.length, c3: rec.samples.map(s => ({ label: s.label, c3: s.c3, z: c3z(s.c3) })) }, ruleOnly: ruleOnly(samples), leaveOneOut: leaveOneOut(samples), howl: howlCheck(samples) }, null, 1));
 }

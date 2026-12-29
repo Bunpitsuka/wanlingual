@@ -11,7 +11,9 @@ import { rules, predict, top, CATS } from '../../app/js/classify.js';
 import { exportJSON } from '../../app/js/store.js';
 import { readWav } from '../lab/wav.mjs';
 import { howlTerm } from '../lab/howlrule.mjs';
-import { loadLabeled, quantile, ruleOnly, appPred, leaveOneOut, confusion, bySrc, featureByLabel, howlCheck, growlCheck, stageOf, realCheckReport, MIN_TENTATIVE, MIN_RECORD, labelOfDir, listRecordings, sampleFromAudio, loadRecordings, recordingsReport, resolveInputs, runCli } from '../lab/real-check.mjs';
+import { loadLabeled, quantile, ruleOnly, appPred, leaveOneOut, confusion, bySrc, featureByLabel, howlCheck, growlCheck, stageOf, realCheckReport, MIN_TENTATIVE, MIN_RECORD, labelOfDir, listRecordings, sampleFromAudio, loadRecordings, recordingsReport, resolveInputs, runCli, c3Of, c3z, MFCC, C3_BASE } from '../lab/real-check.mjs';
+import { resampleTo16k, YAMNET_SR } from '../../app/lab/yamnet.js';
+import { mfccOfEvents } from '../../tools/mfcc-bench.mjs';
 
 const fx = f => { const { x, sr } = readWav(new URL(`../fixtures/${f}.wav`, import.meta.url).pathname); return analyzeSamples(x, sr).feats; };
 const F = { bark4: fx('bark4'), mic10s: fx('mic10s'), howl: fx('howl') };
@@ -202,5 +204,45 @@ test('録音: resolveInputs は フォルダ・JSON・<気持ち>/x.wav を受�
   const script = new URL('../lab/real-check.mjs', import.meta.url).pathname;
   const out = execFileSync(process.execPath, [script, dir], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' } });
   assert.ok(out.includes('録音ファイル') && out.includes('警戒/bark4.wav'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- 順 3 (b) の c3（2026-12-30）: 録音の件にだけ MFCC c3（16 kHz）が付く。出し方は lab-yamnet の features-check.mjs と同じ（16 kHz・frame 512 / hop 128・声のフレームだけ） ----
+test('録音: 件に c3（16 kHz）が付き、features-check と同じ出し方（resampleTo16k → mfccOfEvents 512/128）と一致。f は本体の feats のまま（8 つ、c3 は入れない）。声のフレームが無ければ null', () => {
+  assert.deepEqual(MFCC, { sr: YAMNET_SR, frame: 512, hop: 128, coef: 3 });
+  for (const [f, label] of [['bark4', 'alarm'], ['howl', 'lonely'], ['mic10s', 'alarm']]) {
+    const { x, sr } = readWav(FIX(f));
+    const a = analyzeSamples(x, sr);
+    const s = sampleFromAudio({ x, sr }, label, `${label}/${f}.wav`);
+    const m = mfccOfEvents(resampleTo16k(x, sr), YAMNET_SR, a.events, { frame: 512, hop: 128 });
+    assert.ok(m.frames > 0);
+    assert.equal(s.c3, +m.mean[3].toFixed(2), f);
+    assert.deepEqual(s.f, a.feats, 'f は本体の feats そのもの（c3 は外）');
+    assert.ok(!('c3' in s.f));
+  }
+  // 44.1 kHz のまま出した c3 とは違う値（16 kHz に落としてから、が効いている。accuracy.md 11-19: sr で 5 前後動く）
+  const { x, sr } = readWav(FIX('bark4'));
+  const raw = mfccOfEvents(x, sr, analyzeSamples(x, sr).events, {}).mean[3];
+  assert.ok(Math.abs(raw - sampleFromAudio({ x, sr }, 'alarm').c3) > 2);
+  // 声が無い events → null（0 回の本は件にならないので通常は通らない道）
+  assert.equal(c3Of(x, sr, []), null);
+  // z は吠えの基準 −6.1±2.3 から
+  assert.equal(c3z(C3_BASE.mean), 0); assert.ok(Math.abs(c3z(C3_BASE.mean + C3_BASE.sd) - 1) < 1e-12); assert.equal(c3z(null), null); assert.equal(c3z(undefined), null);
+});
+
+test('録音: 表に c3 の列（z 付き）と、順 3 に label 別の c3 の表が出る。JSON の件だけなら「録音が要る」の 1 行', () => {
+  const dir = realDir({ m4a: false });
+  const rec = loadRecordings(listRecordings(dir));
+  const md = recordingsReport(rec);
+  assert.ok(md.includes('| c3（16k） |'));
+  assert.ok(md.includes('| さみしい/howl.wav | さみしい | 44100 | 2 秒 | 1 | 865 | — | 419 | 0.0 | -8.4（−1.0σ） | さみしい ✓ |'), md);   // howl.wav の c3（16 kHz、512/128）は −8.4
+  assert.ok(md.includes('| 警戒/bark4.wav | 警戒 | 44100 | 2.82 秒 | 4 | 122 | 308 | 656 | 0.1 | -3.6（+1.1σ） |'), md);        // 11-19 の −2.9 は 1024/256 のときの値
+  const full = realCheckReport(rec.samples, { files: ['録音 4 本'], recordings: rec });
+  assert.ok(full.includes('(b) label 別の c3（16 kHz、録音 3 本') && full.includes('| 警戒 |') && full.includes('向きだけ'));
+  const jsonOnly = realCheckReport(loadLabeled(text(), { name: 'fake' }), { files: ['fake.json'] });
+  assert.ok(jsonOnly.includes('(b) MFCC c3 は録音が要る') && !jsonOnly.includes('label 別の c3'));
+  // JSON と混ぜても c3 の表は録音の件だけで数える
+  const mixed = realCheckReport([...loadLabeled(text(), { name: 'fake' }), ...rec.samples], { files: ['fake.json', '録音 4 本'], recordings: rec });
+  assert.ok(mixed.includes('録音 3 本。吠えの基準'));
   fs.rmSync(dir, { recursive: true, force: true });
 });
