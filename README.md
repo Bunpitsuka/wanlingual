@@ -67,7 +67,8 @@ tests/
                      順 0（ルールのみ／アプリの pred／kNN leave-one-out の的中率、正解 × 判定の 6×6、mic／file 別）と順 1〜4 の label 別の分布を Markdown で出す
                      （`node tests/lab/real-check.mjs [JSON|フォルダ|<気持ち>/x.wav ...]`。2026-12-28。本物のラベルはまだ 0 件、単体テストは fixtures から作った偽の 10 件で固定。lab-yamnet では動かさない。
                      2026-12-29: 録音ファイル tests/real/<気持ち>/*.wav|m4a|mp3（フォルダ名が正解）も受ける。本体と同じ analyzeSamples()、m4a・mp3 は Chromium で .wav に（元の sr のまま）。
-                     2026-12-30: 録音の件には MFCC c3（16 kHz、features-check と同じ出し方）が付き、表の列と順 3 (b) の label 別の表に出る）
+                     2026-12-30: 録音の件には MFCC c3（16 kHz、features-check と同じ出し方）が付き、表の列と順 3 (b) の label 別の表に出る。
+                     2026-12-31: 録音の件には「ざらつき」acPeak（growl.mjs toneOfEvents と同じ出し方）も付き、表の列と順 2 (b) の label 別の表に出る。残りは順 5 octave.mjs）
 worker/              収集バックエンド（案 A: Cloudflare Workers + D1）の試作。**デプロイしていない**（置き場所は社長の判断）。index.mjs の handle() が
                      POST/DELETE /v1/samples・GET /v1/export（CSV、token）・GET /v1/stats（的中率など公開してよい数字だけ）を返す。検査は app/js/collect.js と同じ validate()。
                      保存先は配列（テスト）か D1。schema.sql はテーブル、wrangler.toml は設定の雛形（database_id は空欄）、README.md は社長の 5 手。

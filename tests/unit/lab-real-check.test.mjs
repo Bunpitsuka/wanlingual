@@ -11,7 +11,8 @@ import { rules, predict, top, CATS } from '../../app/js/classify.js';
 import { exportJSON } from '../../app/js/store.js';
 import { readWav } from '../lab/wav.mjs';
 import { howlTerm } from '../lab/howlrule.mjs';
-import { loadLabeled, quantile, ruleOnly, appPred, leaveOneOut, confusion, bySrc, featureByLabel, howlCheck, growlCheck, stageOf, realCheckReport, MIN_TENTATIVE, MIN_RECORD, labelOfDir, listRecordings, sampleFromAudio, loadRecordings, recordingsReport, resolveInputs, runCli, c3Of, c3z, MFCC, C3_BASE } from '../lab/real-check.mjs';
+import { loadLabeled, quantile, ruleOnly, appPred, leaveOneOut, confusion, bySrc, featureByLabel, howlCheck, growlCheck, stageOf, realCheckReport, MIN_TENTATIVE, MIN_RECORD, labelOfDir, listRecordings, sampleFromAudio, loadRecordings, recordingsReport, resolveInputs, runCli, c3Of, c3z, MFCC, C3_BASE, acPeakOf, acPeakByLabel, AC_BASE } from '../lab/real-check.mjs';
+import { toneOfEvents } from '../lab/growl.mjs';
 import { resampleTo16k, YAMNET_SR } from '../../app/lab/yamnet.js';
 import { mfccOfEvents } from '../../tools/mfcc-bench.mjs';
 
@@ -235,7 +236,7 @@ test('録音: 表に c3 の列（z 付き）と、順 3 に label 別の c3 の�
   const rec = loadRecordings(listRecordings(dir));
   const md = recordingsReport(rec);
   assert.ok(md.includes('| c3（16k） |'));
-  assert.ok(md.includes('| さみしい/howl.wav | さみしい | 44100 | 2 秒 | 1 | 865 | — | 419 | 0.0 | -8.4（−1.0σ） | さみしい ✓ |'), md);   // howl.wav の c3（16 kHz、512/128）は −8.4
+  assert.ok(md.includes('| さみしい/howl.wav | さみしい | 44100 | 2 秒 | 1 | 865 | — | 419 | 0.0 | -8.4（−1.0σ） | 1.00 | さみしい ✓ |'), md);   // howl.wav の c3（16 kHz、512/128）は −8.4、acPeak 0.997 → 1.00
   assert.ok(md.includes('| 警戒/bark4.wav | 警戒 | 44100 | 2.82 秒 | 4 | 122 | 308 | 656 | 0.1 | -3.6（+1.1σ） |'), md);        // 11-19 の −2.9 は 1024/256 のときの値
   const full = realCheckReport(rec.samples, { files: ['録音 4 本'], recordings: rec });
   assert.ok(full.includes('(b) label 別の c3（16 kHz、録音 3 本') && full.includes('| 警戒 |') && full.includes('向きだけ'));
@@ -244,5 +245,46 @@ test('録音: 表に c3 の列（z 付き）と、順 3 に label 別の c3 の�
   // JSON と混ぜても c3 の表は録音の件だけで数える
   const mixed = realCheckReport([...loadLabeled(text(), { name: 'fake' }), ...rec.samples], { files: ['fake.json', '録音 4 本'], recordings: rec });
   assert.ok(mixed.includes('録音 3 本。吠えの基準'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ---- 順 2 (b) の acPeak（2026-12-31）: 録音の件にだけ「ざらつき」acPeak が付く。出し方は lab-yamnet の growl.mjs toneOfEvents と同じ（本体と同じ窓、声ごとの中央値） ----
+test('録音: 件に acPeak が付き、growl.mjs の toneOfEvents().acPeak と一致（0〜1、合成の fixtures は 0.98 前後）。f には入れない。声が無ければ null', () => {
+  assert.deepEqual(AC_BASE, { bark: { med: 0.75, q1: 0.59, q3: 0.86 }, growl: 0.43, thr: 0.5 });
+  for (const [f, label] of [['bark4', 'alarm'], ['howl', 'lonely'], ['mic10s', 'alarm']]) {
+    const { x, sr } = readWav(FIX(f));
+    const a = analyzeSamples(x, sr);
+    const s = sampleFromAudio({ x, sr }, label, `${label}/${f}.wav`);
+    assert.equal(s.acPeak, toneOfEvents(x, sr, a).acPeak, f);
+    assert.ok(s.acPeak > 0.9 && s.acPeak <= 1.01, `${f}: ${s.acPeak}`);   // 合成音は周期がはっきりしているので本物の吠え 0.75 より高い
+    assert.deepEqual(s.f, a.feats, 'f は本体の feats そのもの（acPeak は外）');
+    assert.ok(!('acPeak' in s.f));
+  }
+  const { x, sr } = readWav(FIX('silence'));
+  assert.equal(acPeakOf(x, sr, analyzeSamples(x, sr)), null);
+  // label 別: 録音の件だけ数え、under は thr 未満の割合
+  const fake = [{ label: 'threat', acPeak: 0.4 }, { label: 'threat', acPeak: 0.6 }, { label: 'alarm', acPeak: 0.8 }, { label: 'alarm' }];
+  const r = acPeakByLabel(fake);
+  assert.equal(r.n, 3);
+  assert.equal(r.byLabel.threat.n, 2); assert.equal(r.byLabel.threat.med, 0.5); assert.equal(r.byLabel.threat.under, 0.5);
+  assert.equal(r.byLabel.alarm.n, 1); assert.equal(r.byLabel.alarm.under, 0);
+  assert.ok(!r.byLabel.play);
+  assert.deepEqual(acPeakByLabel(fakeSamples()), { n: 0, byLabel: {} });
+});
+
+test('録音: 表に acPeak の列と、順 2 に label 別の acPeak の表が出る。JSON の件だけなら「録音が要る」の 1 行', () => {
+  const dir = realDir({ m4a: false });
+  const rec = loadRecordings(listRecordings(dir));
+  const md = recordingsReport(rec);
+  assert.ok(md.includes('| acPeak | ルールの 1 位 |') && md.includes('acPeak は「ざらつき」'));
+  assert.ok(md.includes('| 警戒/bark4.wav | 警戒 | 44100 | 2.82 秒 | 4 | 122 | 308 | 656 | 0.1 | -3.6（+1.1σ） | 0.98 | '), md);
+  const full = realCheckReport(rec.samples, { files: ['録音 4 本'], recordings: rec });
+  assert.ok(full.includes('(b) label 別の acPeak（録音 3 本') && full.includes('| 警戒 | 0.98（0.98–0.98、n=2） | 0% |') && full.includes('向きだけ（5 本から）'), full);
+  assert.ok(full.indexOf('label 別の acPeak') < full.indexOf('#### 順 3'), '順 2 の中に出る');
+  const jsonOnly = realCheckReport(loadLabeled(text(), { name: 'fake' }), { files: ['fake.json'] });
+  assert.ok(jsonOnly.includes('(b) 「ざらつき」acPeak は録音が要る') && !jsonOnly.includes('label 別の acPeak'));
+  // JSON と混ぜても acPeak の表は録音の件だけで数える
+  const mixed = realCheckReport([...loadLabeled(text(), { name: 'fake' }), ...rec.samples], { files: ['fake.json', '録音 4 本'], recordings: rec });
+  assert.ok(mixed.includes('(b) label 別の acPeak（録音 3 本'));
   fs.rmSync(dir, { recursive: true, force: true });
 });
