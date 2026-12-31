@@ -43,6 +43,7 @@ tests/
                      dogcheck-probe.mjs は本体の dogcheck.js を本体のページの中で本物の tfjs・モデルに通す。
                      sri-check.mjs は CDN の tf.min.js のハッシュが app/lab/yamnet.js の TFJS_SRI と一致するか確かめる。
                      highlights.mjs は最後に「今夜の要点」3 行（吠え検出率・塊の犬らしさ・くんくん／うなり が吠えから離れたか）を Summary と注釈に出す
+                     timing.mjs は lab-yamnet の各 step を `run <ラベル> -- <コマンド>` で包んで所要秒を out/timing.json に積み、最後の `report` が「run の内訳」（合計・枠 40 分の割合・step ごとの分:秒と割合、30 分超なら warning）を Summary と注釈に 1 行で出す（2027-01-01）
                      playpant.mjs / playpant-check.mjs は Dog play pant（Zenodo。Readme は CC BY-NC 4.0 → 検証専用）の注釈 zip（Raven・Praat の表、2 層）を読んで、声の種類（うなり・くんくん・吠え・息 …）ごとの件数と長さを Summary に出す。音声 zip（377 MB、PLAYPANT_AUDIO=1 のとき）があれば WAV 30 本の一覧と、
                      2 層目の時刻で切り出した塊（種類ごと 20 本まで、違う種類が混ざった塊は mixed/、data/playpant/clips/）。features-check.mjs がその塊を種類ごとの
                      lvlDrop・MFCC・ピーク dBFS・「拾えなかった理由」の表にする（ESC-50・CC0 の表とは別）。切り出しの索引 clips/clips.json

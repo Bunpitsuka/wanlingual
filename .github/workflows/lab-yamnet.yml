@@ -23,13 +23,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # 2027-01-01: node tests/lab/*.mjs の step は tests/lab/timing.mjs run <ラベル> -- で包み、所要秒を out/timing.json に積む。
+      # 最後の report が「run の内訳」1 行を Summary と注釈に出す（12-29 の 27 分 39 秒のように伸びた夜に、どの step かを run のページを開かずに見るため）。
+      # 合計は npm ci の開始から（checkout・setup-node の数秒は含まない）。包んでいない gh run download は「その他」に入る
+      - run: node tests/lab/timing.mjs run npm ci -- npm ci
+      - run: node tests/lab/timing.mjs run Chromium -- npx playwright install --with-deps chromium
       # ffmpeg の apt-get は 2026-11-19（30 分）・11-20（6 分 timeout）と 2 晩つづけて止まったので無くした。
       # CC0 の mp3 → WAV は上で入れた Chromium の Web Audio で復号する（tests/lab/decode.mjs。ffmpeg の復号と波形が一致することは作業環境で確認済み）
       # 2026-11-25: Dog play pant の音声 zip（377 MB）も落とす（PLAYPANT_AUDIO=1。ファイルに流し込む。Zenodo から 1〜数分の見込み。届かなければ飛ばす）
       - name: 検証データを取得（ESC-50 は GitHub raw、CC0 5 本は Hugging Face、Dog play pant の注釈と音声 zip・FSD50K のメタデータは Zenodo。届かなければ飛ばす。mp3 は Chromium で WAV に）
-        run: node tests/lab/fetch-data.mjs
+        run: node tests/lab/timing.mjs run 取得 -- node tests/lab/fetch-data.mjs
         env: { PLAYPANT_AUDIO: '1' }
       # 2026-11-24: Dog play pant（Readme は CC BY-NC 4.0 → 検証専用）の注釈を読む。声の種類（Growl / Whine / Bark …）ごとの件数と長さ。
       # 2026-11-25: 音声 zip があれば WAV 30 本の一覧（長さ・形式・注釈との対応）も出す。
@@ -38,11 +41,11 @@ jobs:
       # 2026-11-30: 同じ塊を「前を足して最低 2 秒」にしたものも data/playpant/wide/ に置き、yamnet-check.mjs が YAMNet に通す（種類ごとの犬らしさ）。
       # 2026-12-01: 塊そのまま（clips/）は wide/ が無い本だけ通す（11-30 の run で比較済み。110 回 ≒ 2.5 分の節約。両方通すなら PLAYPANT_NARROW=1）
       - name: Dog play pant の注釈（声の種類ごとの件数・1 回の長さ）と音声 zip の WAV 一覧・塊の切り出し
-        run: node tests/lab/playpant-check.mjs
+        run: node tests/lab/timing.mjs run Dog play pant -- node tests/lab/playpant-check.mjs
       # 2026-12-03: FSD50K（Zenodo 4060432）のメタデータだけ（ground truth と metadata の zip。音声 24 GB は落とさない）で、犬系クラスのクリップ数をライセンスごとに数える
       # （商用で使える CC0 / CC BY の在庫調べ。datasets.md 次の一手 2）。届かなければ何も出さずに終わる
       - name: FSD50K のメタデータ（犬系クラスのクリップ数をライセンスごとに。音声は落とさない）
-        run: node tests/lab/fsd50k-check.mjs
+        run: node tests/lab/timing.mjs run FSD50K メタ -- node tests/lab/fsd50k-check.mjs
       # 2026-12-08: 12-07 に手で 1 回起こした lab-fsd50k-audio の成果物 fsd50k-cc0（CC0 の犬 86 本の WAV・67 MB、90 日）を取る。
       # actions/download-artifact ではなくランナー入りの gh で取る（download-artifact の v7 の有無をこの作業環境から確かめられなかったため。
       # gh なら action の版に依らない。GH_TOKEN は github.token、permissions に actions: read が要る）。取れない夜は飛ばす（continue-on-error）。
@@ -60,16 +63,19 @@ jobs:
           find tests/lab/data/fsd50k-cc0-artifact -name 'fsd50k-cc0.json' -exec cp -t tests/lab/out/ {} +
           echo "data/fsd50k/cc0/: $(ls tests/lab/data/fsd50k/cc0 | wc -l) 本"
       - name: FSD50K の CC0 の犬の一覧（本数・長さ・sr・Bark／Growling の印。まだ検出器にも YAMNet にも通さない）
-        run: node tests/lab/fsd50k-cc0-check.mjs
+        run: node tests/lab/timing.mjs run FSD50K 一覧 -- node tests/lab/fsd50k-cc0-check.mjs
       - name: 本体の吠え検出・ルールに本物の音を通す（Dog play pant の切り出しは種類ごとの表に）
-        run: node tests/lab/features-check.mjs
+        run: node tests/lab/timing.mjs run 検出 -- node tests/lab/features-check.mjs
       - name: tfjs の SRI（改ざん検知ハッシュ）が CDN の中身と一致するか
-        run: node tests/lab/sri-check.mjs
+        run: node tests/lab/timing.mjs run SRI -- node tests/lab/sri-check.mjs
       - name: YAMNet に通す（犬らしさ、しきい値表。Dog play pant の切り出しは種類ごとの表に）
-        run: node tests/lab/yamnet-check.mjs
+        run: node tests/lab/timing.mjs run YAMNet -- node tests/lab/yamnet-check.mjs
       - name: 今夜の要点 3 行（吠え検出率・塊の犬らしさ・くんくん／うなり が吠えから離れたか。Summary の最後と注釈に）
         if: always()
-        run: node tests/lab/highlights.mjs
+        run: node tests/lab/timing.mjs run 要点 -- node tests/lab/highlights.mjs
+      - name: run 時間の内訳（どの step が何分か。Summary の最後と注釈に 1 行。30 分を超えたら warning）
+        if: always()
+        run: node tests/lab/timing.mjs report
       - uses: actions/upload-artifact@v7
         if: always()
         with:
